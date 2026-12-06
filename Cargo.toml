@@ -1,0 +1,17 @@
+[package]
+name = "pqm"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = []
+slh205 = ["lattice-safe-suite/slh-dsa"]
+
+[dependencies]
+# Post-quantum cryptography — NIST FIPS 203/204/205
+# Verified working via lattice-safe-suite crate
+lattice-safe-suite = { version = "0.4", default-features = false, features = ["default"] }
+
+[dev-dependencies]
+criterion = "0.5"
+hex = "0.4"
