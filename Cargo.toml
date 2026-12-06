@@ -5,12 +5,21 @@ edition = "2021"
 
 [features]
 default = []
-slh205 = ["lattice-safe-suite/slh-dsa"]
+fips205 = []
 
 [dependencies]
-# Post-quantum cryptography — NIST FIPS 203/204/205
-# Verified working via lattice-safe-suite crate
-lattice-safe-suite = { version = "0.4", default-features = false, features = ["default"] }
+# Post-quantum cryptography — NIST FIPS 203/204
+ml-dsa = "0.1"
+ml-kem = "0.3"
+rand_core = "0.10"
+
+# Symmetric authentication
+hmac = "0.12"
+sha3 = "0.10"
+zeroize = "1.7"
+
+# PQC suite (provides ML-KEM, ML-DSA, SLH-DSA)
+lattice-safe-suite = "0.4"
 
 [dev-dependencies]
 criterion = "0.5"

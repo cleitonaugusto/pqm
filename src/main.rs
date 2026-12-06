@@ -1,3 +1,13 @@
+// Copyright (c) 2026 Cleiton Augusto Correa Bezerra. Licensed under MIT OR Apache-2.0.
+//! # PQM - Post-Quantum Manager Demo
+//!
+//! Demonstrates the post-quantum package management primitives:
+//! - ML-KEM-768: forward-secret session key establishment
+//! - ML-DSA-65: quantum-resistant package signing
+//!
+//! Run with: `cargo run`
+//! Enable SLH-DSA with: `cargo run --features fips205`
+
 use lattice_safe_suite::dilithium::{MlDsaKeyPair, ML_DSA_65};
 use lattice_safe_suite::kyber::{MlKemKeyPair, ML_KEM_768};
 
@@ -21,6 +31,20 @@ fn main() {
     println!("✓ ML-DSA-65 signature verification: {}", verified);
     println!("  Payload: {:?}", String::from_utf8_lossy(message));
     println!("  Signature size: {} bytes", sig.len());
+
+    // 3. SLH-DSA (FIPS 205) - long-lived revocation certificates (optional)
+    #[cfg(feature = "fips205")]
+    {
+        use lattice_safe_suite::slh_dsa::{SlhDsaKeyPair, SLH_DSA_SHAKE_128F};
+        println!("\n=== SLH-DSA-SHAKE-128f Revocation Certificate ===");
+        let slh_kp = SlhDsaKeyPair::generate(SLH_DSA_SHAKE_128F).expect("keygen failed");
+        let revoc_msg = b"revoke-key-expired-2030";
+        let revoc_sig = slh_kp.sign(revoc_msg).expect("sign failed");
+        let revoc_verified = lattice_safe_suite::slh_dsa::SlhDsaSignature::verify(
+            revoc_sig.to_bytes(), slh_kp.public_key(), revoc_msg, SLH_DSA_SHAKE_128F
+        );
+        println!("✓ SLH-DSA-SHAKE-128f verification: {}", revoc_verified);
+    }
 
     println!("\n=== PQM Prototype Complete ===");
     println!("Post-quantum secure package management primitives verified.");
