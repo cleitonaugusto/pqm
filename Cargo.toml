@@ -1,11 +1,7 @@
 [package]
 name = "pqm"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-
-[features]
-default = []
-fips205 = []
 
 [dependencies]
 # Post-quantum cryptography — NIST FIPS 203/204
@@ -18,8 +14,9 @@ hmac = "0.12"
 sha3 = "0.10"
 zeroize = "1.7"
 
-# PQC suite (provides ML-KEM, ML-DSA, SLH-DSA)
-lattice-safe-suite = "0.4"
+# Optional: SLH-DSA (FIPS 205) for revocation certs
+# Uncomment to enable: --features fips205
+# slh-dsa = "0.1"
 
 [dev-dependencies]
 criterion = "0.5"
