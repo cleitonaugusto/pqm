@@ -1,0 +1,43 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [0.3.0] - 2026-12-14
+
+### Fixed
+
+- The `std` and `hybrid` Cargo features were used in the code but never declared,
+  so key generation, key files, ML-KEM encapsulation, the hybrid exchange and
+  25 of the 45 unit tests were silently compiled out. Both features are now
+  declared and on by default.
+- `KemKeyPair::save` did not compile once enabled. It now writes the
+  decapsulation seed with mode `0600` through a zeroized buffer.
+- Documentation stated ML-KEM-768 / ML-DSA-65; the code uses ML-KEM-1024 / ML-DSA-87.
+- `HybridDecapsulator::new` documented a 32-byte seed; ML-KEM seeds are 64 bytes.
+
+### Changed
+
+- **CLI rewritten.** Every command now performs real cryptography. Previously
+  `install`, `publish`, `verify` and `hybrid` only printed fixed success messages.
+  `publish` signs with ML-DSA-87, `verify`/`install` check the signature, key
+  status and SHA3-256 digest, and `compliance-report` re-verifies every package.
+  All failures exit non-zero.
+- `ChannelDomain::C2` and `ChannelDomain::Mesh` renamed to `Registry` and `Peer`
+  (salts `pqm-registry-v1`, `pqm-peer-v1`). Leftover drone/ground-station
+  terminology removed from docs and tests.
+- `serde`/`serde_json` are now optional, behind the new default `cli` feature,
+  so the library no longer depends on them.
+
+### Added
+
+- `pqm keys` and `pqm rotate-key --revoke <id>`; public keys pinned by fingerprint.
+- `hybrid::x25519_public_key` and `RotatingSigningKey::from_signing_key` / `signing_key`.
+- End-to-end CLI test suite (`tests/cli.rs`); all doc examples now compile and run.
+- CI (test on stable and MSRV 1.87, feature matrix, clippy, rustdoc), `SECURITY.md`,
+  license files, crate metadata.
+
+### Removed
+
+- Unused dev-dependencies `criterion` and `hex`.

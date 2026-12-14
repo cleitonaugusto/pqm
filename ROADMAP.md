@@ -45,10 +45,10 @@ Don't try to sell to everyone. Start with who **has the problem and budget**:
 
 | Deliverable | Status |
 |-------------|--------|
-| ✅ CLI workflow (init/install/publish/verify/hybrid) | **100% complete** |
-| ✅ Cryptographic primitives (ML-KEM-768 + ML-DSA-65) | **Verified via cargo test** |
-| ✅ Lockfile format `pqm.lock` with ML-DSA + SHA3-256 | **Defined and tested** |
-| ✅ 20/20 unit tests passing | **Quality gate** |
+| ✅ CLI workflow (init/publish/verify/install/rotate-key/keys/compliance-report/hybrid) | **Real cryptography, end-to-end tested** |
+| ✅ Cryptographic primitives (ML-KEM-1024 + ML-DSA-87, NIST Category 5) | **Verified via cargo test** |
+| ✅ Lockfile format `pqm.lock/v1` with ML-DSA-87 + SHA3-256 + pinned key fingerprints | **Defined and tested** |
+| ✅ 60 tests (45 unit, 9 CLI end-to-end, 6 doctests) + CI | **Quality gate** |
 | 🎯 **Key metric:** 3-5 enterprise conversations about compliance needs | **Next step** |
 
 **Weekly objectives:**
@@ -149,18 +149,21 @@ Don't try to sell to everyone. Start with who **has the problem and budget**:
 
 ---
 
-### ✅ Status Atual (June 2026)
+### ✅ Status Atual (December 2026)
 
 **Concluído (Fase 1):**
-- ✅ CLI workflow: `init`, `install`, `publish`, `verify`, `hybrid`, `help`
-- ✅ Primitivas cryptográficas: ML-KEM-768 + ML-DSA-65 verificadas e testadas
+- ✅ CLI workflow: `init`, `publish`, `verify`, `install`, `rotate-key`, `keys`, `compliance-report`, `hybrid`
+- ✅ Primitivas criptográficas: ML-KEM-1024 + ML-DSA-87 verificadas e testadas
 - ✅ Roadmap 4 fases reestruturado com posição estratégica
 - ✅ Documentação: README.md + ROADMAP.md atualizados com positioning estratégico
-- ✅ 15 arquivos implementados e 20/20 testes passing
+- ✅ 60 testes passando (unitários, end-to-end do CLI e doctests) + CI
+- ✅ Relatórios de compliance que re-verificam cada pacote (`pqm compliance-report`)
+- ✅ Audit log append-only e rotação/revogação de chaves
 
 **Próximos (Fase 2 - Compliance Features):**
-- 🔄 Relatórios de compliance a partir do pqm.lock
-- 🔄 Auditoria logs e key rotation policies
+- 🔄 Políticas de rotação (idade mínima/máxima de chave)
+- 🔄 `pqm-hybrid-v2`: combinador que vincula ciphertext e chaves públicas (estilo X-Wing)
+- 🔄 Avisos de revogação assinados e distribuição de chaves do registry
 - 🔄 DSSE attestation validation
 - 🔄 Migração `pqm migrate` de package.json
 
