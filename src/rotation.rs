@@ -4,9 +4,9 @@
 //!
 //! [`crate::dsa::SigningKey`] is a single static key pair with no notion of
 //! identity or revocation — a deployment that uses it directly has no answer
-//! to "the ground station's signing key may be compromised, now what?"
+//! to "the registry's signing key may be compromised, now what?"
 //! beyond manually redistributing a new verifying key out-of-band and
-//! trusting every drone to update before the old key is misused.
+//! trusting every installer to update before the old key is misused.
 //!
 //! This module adds that missing layer without changing [`crate::dsa`]'s
 //! wire format: every signed packet is prefixed with a 4-byte key ID, and a
@@ -23,13 +23,13 @@
 //! # Rotation procedure
 //!
 //! 1. Generate a new [`RotatingSigningKey`] with a fresh, never-reused `KeyId`.
-//! 2. Distribute its verifying key to every drone's [`KeyRegistry`]
+//! 2. Distribute its verifying key to every installer's [`KeyRegistry`]
 //!    (`register`) — out-of-band, same trust channel used for initial
 //!    provisioning. This module does not bootstrap trust; it only manages
 //!    keys once they're trusted.
-//! 3. Start signing with the new key. Drones accept both old and new while
-//!    the fleet catches up — `KeyRegistry` holds multiple active keys.
-//! 4. Once the suspected-compromised key is confirmed retired fleet-wide,
+//! 3. Start signing with the new key. Installers accept both old and new while
+//!    clients catch up — `KeyRegistry` holds multiple active keys.
+//! 4. Once the suspected-compromised key is confirmed retired everywhere,
 //!    call `revoke` on its ID. A revoked ID is rejected even if the
 //!    signature is cryptographically valid, with no expiry needed.
 //!
@@ -37,7 +37,7 @@
 //!
 //! There is no signed revocation message in this version — `revoke` is a
 //! local call the integration must trigger via its own out-of-band channel
-//! (e.g. ground control pushes an updated registry snapshot). A
+//! (e.g. the registry publishes an updated key snapshot). A
 //! cryptographically-authenticated revocation broadcast is future work
 //! (`crate::rotation` tracks the wire format; a v2 could add a signed
 //! `RevocationNotice` chained from a higher-trust root key).
@@ -79,6 +79,16 @@ impl RotatingSigningKey {
         Self { id, inner: SigningKey::generate_from_rng(rng) }
     }
 
+    /// Binds an existing signing key (e.g. loaded from disk) to `id`.
+    pub fn from_signing_key(id: KeyId, key: SigningKey) -> Self {
+        Self { id, inner: key }
+    }
+
+    /// Returns the underlying signing key, e.g. to persist its seed.
+    pub fn signing_key(&self) -> &SigningKey {
+        &self.inner
+    }
+
     pub fn id(&self) -> KeyId {
         self.id
     }
@@ -98,7 +108,7 @@ impl RotatingSigningKey {
     }
 }
 
-/// The drone-side set of currently-trusted verifying keys, plus revocations.
+/// The installer-side set of currently-trusted verifying keys, plus revocations.
 #[derive(Default)]
 pub struct KeyRegistry {
     keys: BTreeMap<u32, VerifyingKey>,
