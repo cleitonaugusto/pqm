@@ -16,7 +16,7 @@
 //!
 //! # Example (std)
 //!
-//! ```rust,no_run,ignore
+//! ```rust,no_run
 //! use pqm::kem::{KemKeyPair, encapsulate, decapsulate};
 //!
 //! let keypair = KemKeyPair::generate();
@@ -113,24 +113,8 @@ impl KemKeyPair {
     /// The encapsulation key is public and written with default permissions.
     #[cfg(feature = "std")]
     pub fn save(&self, dk_path: &str, ek_path: &str) -> Result<(), Error> {
-        let seed = self.dk.to_seed().ok_or(Error::KeyExport)?;
-        // Use helper to write with 0600 permissions on Unix
-        #[cfg(unix)]
-        {
-            use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(path)?;
-            f.write_all(data)
-        }
-        #[cfg(not(unix))]
-        {
-            std::fs::write(path, data)
-        }
+        let seed = Zeroizing::new(self.dk_seed_bytes()?);
+        write_secret_file(dk_path, &seed[..]).map_err(Error::Io)?;
         let ek_bytes = self.ek.to_bytes();
         std::fs::write(ek_path, &ek_bytes[..]).map_err(Error::Io)?;
         Ok(())
@@ -149,9 +133,8 @@ impl KemKeyPair {
     #[cfg(feature = "std")]
     pub fn load_encapsulation_key(ek_path: &str) -> Result<EncapsulationKey<MlKem1024>, Error> {
         let bytes = std::fs::read(ek_path).map_err(Error::Io)?;
-        let arr: ml_kem::array::Array::TryFrom<&[u8]>::Value =
-            ml_kem::array::Array::try_from(bytes.as_slice())
-                .map_err(|_| Error::InvalidKey)?;
+        let arr = ml_kem::array::Array::try_from(bytes.as_slice())
+            .map_err(|_| Error::InvalidKey)?;
         EncapsulationKey::<MlKem1024>::new(&arr)
             .map_err(|_| Error::InvalidKey)
     }
@@ -291,9 +274,9 @@ mod tests {
         let dk = KemKeyPair::load_decapsulation_key(&dk_path).unwrap();
         let ek = KemKeyPair::load_encapsulation_key(&ek_path).unwrap();
 
-        let (ct, k_gs) = ek.encapsulate();
-        let k_drone = dk.try_decapsulate(&ct).unwrap();
-        assert_eq!(ss_bytes(&k_gs), ss_bytes(&k_drone));
+        let (ct, k_registry) = ek.encapsulate();
+        let k_installer = dk.try_decapsulate(&ct).unwrap();
+        assert_eq!(ss_bytes(&k_registry), ss_bytes(&k_installer));
 
         fs::remove_file(&dk_path).ok();
         fs::remove_file(&ek_path).ok();

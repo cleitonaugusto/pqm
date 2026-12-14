@@ -1,24 +1,25 @@
 // Copyright (c) 2026 Cleiton Augusto Correa Bezerra. Licensed under MIT OR Apache-2.0.
 
-//! Hybrid Classical/PQC key establishment — Phase 5.
+//! Hybrid classical/post-quantum key establishment (X25519 + ML-KEM-1024).
 //!
 //! Combines X25519 (classical) with ML-KEM-1024 (post-quantum) so an attacker
-//! must break BOTH algorithms to compromise a session. Follows NIST SP 800-227
-//! (concatenation combiner for hybrid key encapsulation).
+//! must break BOTH algorithms to compromise a session. The shared secrets are
+//! joined with a concatenate-then-hash combiner in the style of
+//! NIST SP 800-227 (hybrid key-encapsulation guidance).
 //!
 //! # Protocol (static X25519 + ephemeral ML-KEM)
 //!
-//! Both parties have static X25519 key pairs provisioned before the mission.
+//! Both parties have static X25519 key pairs provisioned out-of-band (e.g. pinned in the installer config).
 //! ML-KEM is ephemeral per session (provides PQ forward secrecy).
 //!
 //! ```text
-//! GCS:   x25519_ss = X25519(gcs_sk, drone_x25519_pk)
-//! GCS:   (ct, ml_kem_ss) = ML-KEM-1024.Encapsulate(drone_ml_kem_ek)
-//! GCS:   session_key = KDF(x25519_ss ∥ ml_kem_ss)   → send ct
+//! Registry:  x25519_ss = X25519(registry_sk, installer_x25519_pk)
+//! Registry:  (ct, ml_kem_ss) = ML-KEM-1024.Encapsulate(installer_ml_kem_ek)
+//! Registry:  session_key = KDF(x25519_ss ∥ ml_kem_ss)   → send ct
 //!
-//! Drone: x25519_ss = X25519(drone_sk, gcs_x25519_pk)
-//! Drone: ml_kem_ss = ML-KEM-1024.Decapsulate(ct, drone_dk)
-//! Drone: session_key = KDF(x25519_ss ∥ ml_kem_ss)   → same key
+//! Installer: x25519_ss = X25519(installer_sk, registry_x25519_pk)
+//! Installer: ml_kem_ss = ML-KEM-1024.Decapsulate(ct, installer_dk)
+//! Installer: session_key = KDF(x25519_ss ∥ ml_kem_ss)   → same key
 //! ```
 //!
 //! No extra round-trips versus PQ-only (ML-KEM ciphertext already required).
@@ -32,11 +33,18 @@
 //! | PQ forward secrecy (ML-KEM ephemeral) | ✓ | ✓ |
 //! | Classical forward secrecy | — | only if X25519 is ephemeral |
 //!
-//! Static X25519 does NOT provide classical forward secrecy — if the GCS
+//! Static X25519 does NOT provide classical forward secrecy — if the registry
 //! X25519 static key is compromised, past sessions are exposed to a classical
 //! attacker. ML-KEM provides PQ forward secrecy regardless.
 //! For deployments requiring classical forward secrecy, rotate X25519 keys
-//! per-mission (treat them as medium-term rather than static).
+//! periodically (treat them as medium-term rather than static).
+//!
+//! # Known limitation
+//!
+//! The combiner hashes only the two shared secrets and a domain label. It does
+//! not bind the ML-KEM ciphertext or the X25519 public keys into the KDF, as
+//! X-Wing (draft-connolly-cfrg-xwing-kem) does. Binding them is planned for the
+//! next wire-format version (`pqm-hybrid-v2`); see `ROADMAP.md`.
 
 use sha3::{Digest, Sha3_256};
 use zeroize::Zeroizing;
@@ -44,7 +52,7 @@ use zeroize::Zeroizing;
 /// Type alias for clarity — a 32-byte session key in Zeroizing storage.
 pub type SessionKey = Zeroizing<[u8; 32]>;
 
-/// Domain separation label for the hybrid KDF (NIST SP 800-227 §4.3.1).
+/// Domain separation label for the hybrid KDF.
 const HYBRID_DOMAIN: &[u8] = b"pqm-hybrid-v1";
 
 // ── Key establishment mode ────────────────────────────────────────────────────
@@ -98,8 +106,8 @@ pub trait KeyEstablishment {
 ///
 /// `SHA3-256(x25519_ss ∥ ml_kem_ss ∥ "pqm-hybrid-v1")`
 ///
-/// This is the NIST SP 800-227 concatenation combiner. Secure as long as
-/// EITHER component (x25519_ss OR ml_kem_ss) is pseudo-random.
+/// Concatenate-then-hash combiner: the output stays pseudo-random as long as
+/// EITHER component (x25519_ss OR ml_kem_ss) is.
 pub fn derive_hybrid_session_key(x25519_ss: &[u8; 32], ml_kem_ss: &[u8; 32]) -> [u8; 32] {
     let mut h = Sha3_256::new();
     h.update(x25519_ss);
@@ -131,6 +139,15 @@ impl core::fmt::Display for HybridError {
 
 #[cfg(feature = "std")]
 impl std::error::Error for HybridError {}
+
+// ── X25519 helper ─────────────────────────────────────────────────────────────
+
+/// Derive the X25519 public key for a 32-byte static secret.
+#[cfg(feature = "hybrid")]
+pub fn x25519_public_key(secret: [u8; 32]) -> [u8; 32] {
+    let sk = x25519_dalek::StaticSecret::from(secret);
+    *x25519_dalek::PublicKey::from(&sk).as_bytes()
+}
 
 // ── Hybrid encapsulator (registry side, requires `hybrid` feature) ─────────────
 
@@ -169,7 +186,7 @@ impl HybridEncapsulator {
             .diffie_hellman(&self.peer_x25519_pk)
             .as_bytes());
 
-        let (ct, ml_kem_ss) = pqm::kem::encapsulate_raw(&self.peer_ml_kem_ek)
+        let (ct, ml_kem_ss) = crate::kem::encapsulate_raw(&self.peer_ml_kem_ek)
             .map_err(|_| HybridError::Encapsulation)?;
 
         let session_key = derive_hybrid_session_key(&x25519_ss, &ml_kem_ss);
@@ -193,7 +210,7 @@ impl HybridDecapsulator {
     ///
     /// - `x25519_sk_bytes`: installer static X25519 secret key (32 bytes)
     /// - `registry_x25519_pk_bytes`: registry static X25519 public key (32 bytes)
-    /// - `ml_kem_dk_seed`: installer ML-KEM-1024 decapsulation key seed (32 bytes)
+    /// - `ml_kem_dk_seed`: installer ML-KEM-1024 decapsulation key seed (64 bytes, `d ‖ z`)
     pub fn new(
         x25519_sk_bytes: [u8; 32],
         registry_x25519_pk_bytes: [u8; 32],
@@ -212,7 +229,7 @@ impl HybridDecapsulator {
             .diffie_hellman(&self.peer_x25519_pk)
             .as_bytes());
 
-        let ml_kem_ss = pqm::kem::decapsulate_from_seed(&self.ml_kem_dk_seed, ct)
+        let ml_kem_ss = crate::kem::decapsulate_from_seed(&self.ml_kem_dk_seed, ct)
             .map_err(|_| HybridError::Decapsulation)?;
 
         let session_key = derive_hybrid_session_key(&x25519_ss, &ml_kem_ss);
@@ -291,7 +308,7 @@ mod tests {
         let dec = HybridDecapsulator::new(installer_x25519_sk, registry_x25519_pk, installer_dk_seed.to_vec());
         let installer_key = dec.decapsulate(&ct).unwrap();
 
-        assert_eq!(*registry_key, *installer_key, "GCS and drone must derive the same session key");
+        assert_eq!(*registry_key, *installer_key, "registry and installer must derive the same session key");
     }
 
     #[test]
@@ -315,14 +332,14 @@ mod tests {
         let installer_dk_seed = installer_kem.dk_seed_bytes().unwrap();
 
         let enc = HybridEncapsulator::new(registry_x25519_sk, installer_x25519_pk, installer_ek.to_vec());
-        let (ct, gcs_key) = enc.encapsulate().unwrap();
+        let (ct, registry_key) = enc.encapsulate().unwrap();
 
-        // Drone with wrong X25519 key
+        // Installer with the wrong X25519 key
         let dec_wrong = HybridDecapsulator::new(
             wrong_installer_x25519_sk, registry_x25519_pk, installer_dk_seed.to_vec()
         );
         let wrong_key = dec_wrong.decapsulate(&ct).unwrap();
 
-        assert_ne!(*gcs_key, *wrong_key, "wrong X25519 key must yield different session key");
+        assert_ne!(*registry_key, *wrong_key, "wrong X25519 key must yield different session key");
     }
 }
