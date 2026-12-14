@@ -1,0 +1,5 @@
+/target
+# Runtime state created by `pqm init` when run inside the repository
+/.pqm/
+# graphify knowledge-graph output
+/graphify-out/
