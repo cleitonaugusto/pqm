@@ -1,89 +1,109 @@
 // Copyright (c) 2026 Cleiton Augusto Correa Bezerra. Licensed under MIT OR Apache-2.0.
-//! # PQM - Post-Quantum Manager
+//! # PQM — Post-Quantum Manager
 //!
-//! **Post-quantum package manager for secure software installation.**
+//! **Post-quantum primitives for signing and installing software packages.**
 //!
-//! PQM secures the installation of software packages against both classical and
-//! quantum adversaries, using NIST-standardised post-quantum algorithms:
+//! PQM protects the software supply chain against both classical and quantum
+//! adversaries, using the NIST-standardised post-quantum algorithms at their
+//! highest security level (NIST Category 5, as required by NSA CNSA 2.0):
 //!
-//! | Algorithm | Standard | Purpose |
+//! | Algorithm | Standard | Purpose | Module |
+//! |---|---|---|---|
+//! | ML-DSA-87 | FIPS 204 | Package signing (non-repudiation) | [`dsa`] |
+//! | ML-KEM-1024 | FIPS 203 | Session key establishment | [`kem`] |
+//! | X25519 + ML-KEM-1024 | hybrid combiner | Defense in depth during PQ transition | [`hybrid`] |
+//! | HMAC-SHA3-256 | FIPS 198-1 / 202 | Low-overhead per-message authentication | [`channel`] |
+//! | Key IDs + revocation | — | Signing-key rotation | [`rotation`] |
+//! | Monotonic nonces | — | Anti-replay | [`nonce`] |
+//!
+//! The lattice arithmetic itself comes from the RustCrypto
+//! [`ml-kem`](https://crates.io/crates/ml-kem) and
+//! [`ml-dsa`](https://crates.io/crates/ml-dsa) crates; PQM adds the wire
+//! formats, anti-replay, key rotation and key-file handling around them.
+//!
+//! ## Features
+//!
+//! | Feature | Default | Enables |
 //! |---|---|---|
-//! | ML-KEM-1024 | FIPS 203 | Session key establishment (forward secrecy) |
-//! | ML-DSA-87   | FIPS 204 | Package signing (non-repudiation) |
-//! | HMAC-SHA3-256 | FIPS 202 | Per-package authentication (low overhead) |
-//! | X25519 + ML-KEM | Hybrid | Classical/PQC combined key exchange |
+//! | `std` | yes | OS CSPRNG, key files on disk (secret files written `0600`) |
+//! | `hybrid` | yes | [`hybrid::HybridEncapsulator`] / [`hybrid::HybridDecapsulator`] |
 //!
-//! ## Quick start
+//! With `--no-default-features` the crate is `no_std + alloc`: bring your own
+//! RNG through the `*_from_rng` / `*_with_rng` constructors.
 //!
-//! ### Establish a forward-secret session (std feature)
+//! ## Sign and verify a package (ML-DSA-87)
 //!
-//! ```rust,no_run,ignore
-//! use pqm::prelude::*;
+//! ```rust
+//! use pqm::dsa::SigningKey;
 //!
-//! // Registry: generate ML-KEM key pair and save public key
-//! let keypair = pqm::kem::KemKeyPair::generate();
-//! keypair.save("installer_kem_dk.bin", "installer_kem_ek.bin").unwrap();
+//! // Registry: generate once, publish the verifying key.
+//! let sk = SigningKey::generate();
+//! let vk = sk.verifying_key();
 //!
-//! // Registry: encapsulate session key for installer
-//! let (ciphertext, session_key) = pqm::kem::encapsulate("installer_kem_ek.bin").unwrap();
-//! // Send `ciphertext` to installer over any channel
+//! // Registry: sign the package metadata with a strictly increasing nonce.
+//! let packet = sk.sign(b"express@4.18.2,sha3-256:abc123", 1);
 //!
-//! // Installer: decapsulate to recover session key
-//! let dk = pqm::kem::KemKeyPair::load_decapsulation_key("installer_kem_dk.bin").unwrap();
-//! let session_key = pqm::kem::decapsulate(&dk, &ciphertext).unwrap();
-//! // Both sides now have session_key for deriving install keys
+//! // Installer: verify. `0` is the last nonce this installer accepted.
+//! let (payload, nonce) = vk.verify(&packet, 0).expect("valid signature");
+//! assert_eq!(payload, b"express@4.18.2,sha3-256:abc123");
+//! assert_eq!(nonce, 1);
 //!
-//! // Authenticate packages with HMAC-SHA3-256
-//! let c2_tx = pqm::channel::AuthChannel::new(&session_key, pqm::channel::ChannelDomain::C2);
-//! let packet = c2_tx.sign(b"express@4.18.2", 1);
+//! // Replaying the same packet is rejected.
+//! assert!(vk.verify(&packet, nonce).is_none());
+//! ```
 //!
-//! // Verify
-//! let c2_rx = pqm::channel::AuthChannel::new(&session_key, pqm::channel::ChannelDomain::C2);
-//! let (payload, nonce) = c2_rx.verify(&packet, 0).expect("authenticated");
+//! ## Establish a session key and authenticate messages
+//!
+//! ```rust
+//! use pqm::channel::{AuthChannel, ChannelDomain};
+//! use pqm::kem::{self, KemKeyPair};
+//!
+//! // Installer: generate an ML-KEM-1024 key pair, send the public key.
+//! let installer = KemKeyPair::generate();
+//!
+//! // Registry: encapsulate a fresh session key to the installer.
+//! let (ciphertext, registry_key) = kem::encapsulate_raw(&installer.ek_bytes()).unwrap();
+//!
+//! // Installer: recover the same session key.
+//! let installer_key =
+//!     kem::decapsulate_from_seed(&installer.dk_seed_bytes().unwrap(), &ciphertext).unwrap();
+//! assert_eq!(*registry_key, *installer_key);
+//!
+//! // Both sides derive a domain-separated HMAC-SHA3-256 channel.
+//! let tx = AuthChannel::new(&registry_key, ChannelDomain::Registry);
+//! let rx = AuthChannel::new(&installer_key, ChannelDomain::Registry);
+//! let packet = tx.sign(b"express@4.18.2", 1);
+//! let (payload, _) = rx.verify(&packet, 0).expect("authenticated");
 //! assert_eq!(payload, b"express@4.18.2");
 //! ```
 //!
-//! ### Package signing with non-repudiation (ML-DSA-87)
+//! ## Hybrid key exchange (X25519 + ML-KEM-1024)
 //!
-//! ```rust,no_run,ignore
-//! use pqm::dsa::{SigningKey, VerifyingKey};
+//! ```rust
+//! # #[cfg(feature = "hybrid")] {
+//! use pqm::hybrid::{x25519_public_key, HybridDecapsulator, HybridEncapsulator};
+//! use pqm::kem::KemKeyPair;
 //!
-//! // Registry: key generation (run once)
-//! let sk = SigningKey::generate();
-//! let packet = sk.sign(b"express@4.18.2,sha3-256:abc123...");
+//! // Static X25519 keys, provisioned out-of-band (use a CSPRNG in practice).
+//! let registry_x_sk = [0x11u8; 32];
+//! let installer_x_sk = [0x22u8; 32];
+//! let installer_kem = KemKeyPair::generate();
 //!
-//! // Drone: verify
-//! let vk = sk.verifying_key();
-//! let (payload, nonce) = vk.verify(&packet, 0).expect("valid signature!");
-//! assert_eq!(payload, b"express@4.18.2,sha3-256:abc123...");
-//! ```
-//!
-//! ### Hybrid key exchange (X25519 + ML-KEM)
-//!
-//! ```rust,no_run,ignore
-//! use pqm::prelude::*;
-//!
-//! // Registry: generate static X25519 + ML-KEM key pairs
-//! let kem_keypair = pqm::kem::KemKeyPair::generate();
-//! kem_keypair.save("installer_kem_dk.bin", "installer_kem_ek.bin").unwrap();
-//!
-//! let x25519_sk = pqm::hybrid::x25519_dalek::StaticSecret::from([0u8; 32]);
-//! let x25519_pk: [u8; 32] = *x25519_dalek::PublicKey::from(&x25519_sk).as_bytes();
-//!
-//! // Hybrid encapsulate: registry → installer
-//! let enc = pqm::hybrid::HybridEncapsulator::new(
-//!     x25519_sk,
-//!     x25519_pk,
-//!     kem_keypair.ek_bytes()
+//! let enc = HybridEncapsulator::new(
+//!     registry_x_sk,
+//!     x25519_public_key(installer_x_sk),
+//!     installer_kem.ek_bytes(),
 //! );
-//! let (ct, session_key) = enc.encapsulate().unwrap();
-//! // Installer decapsulates:
-//! let dec = pqm::hybrid::HybridDecapsulator::new(
-//!     x25519_sk,  // installer's X25519 sk
-//!     x25519_pk,    // registry's X25519 pk
-//!     kem_keypair.dk_seed_bytes().unwrap()
+//! let (ct, registry_key) = enc.encapsulate().unwrap();
+//!
+//! let dec = HybridDecapsulator::new(
+//!     installer_x_sk,
+//!     x25519_public_key(registry_x_sk),
+//!     installer_kem.dk_seed_bytes().unwrap().to_vec(),
 //! );
-//! let session_key = dec.decapsulate(&ct).unwrap();
+//! let installer_key = dec.decapsulate(&ct).unwrap();
+//! assert_eq!(*registry_key, *installer_key);
+//! # }
 //! ```
 #![cfg_attr(not(feature = "std"), no_std)]
 extern crate alloc;

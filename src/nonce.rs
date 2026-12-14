@@ -2,7 +2,7 @@
 
 //! Thread-safe nonce generation and tracking for concurrent package install loops.
 //!
-//! [`pqm::channel::AuthChannel::sign`] takes a caller-supplied `u64` nonce — correct,
+//! [`crate::channel::AuthChannel::sign`] takes a caller-supplied `u64` nonce — correct,
 //! but unsafe to share across threads without external synchronization: two threads computing
 //! "last nonce + 1" from a plain `u64` can race and emit the same nonce twice, which the
 //! receiver would then treat as a replay (or worse, if the first copy is dropped due to packet

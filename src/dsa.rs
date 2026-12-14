@@ -15,21 +15,22 @@
 //!
 //! # Example
 //!
-//! ```rust,no_run,ignore
+//! ```rust,no_run
 //! use pqm::dsa::{SigningKey, VerifyingKey};
 //!
-//! // Registry: key generation (run once)
+//! // Registry: key generation (run once). The seed file is written 0600.
 //! let sk = SigningKey::generate();
 //! sk.save("registry_signing.bin").unwrap();
 //! sk.verifying_key().save("registry_verifying.bin").unwrap();
 //!
-//! // Registry: sign a package/metadata
-//! let packet = sk.sign(b"express@4.18.2,sha3-256:abc123...");
+//! // Registry: sign package metadata with a strictly increasing nonce
+//! let packet = sk.sign(b"express@4.18.2,sha3-256:abc123...", 1);
 //!
-//! // Installer: verify
+//! // Installer: verify against the last nonce it accepted
 //! let vk = VerifyingKey::load("registry_verifying.bin").unwrap();
-//! let (payload, nonce) = vk.verify(&packet, 0).expect("valid signature!");
+//! let (payload, nonce) = vk.verify(&packet, 0).expect("valid signature");
 //! assert_eq!(payload, b"express@4.18.2,sha3-256:abc123...");
+//! assert_eq!(nonce, 1);
 //! ```
 
 use alloc::vec::Vec;

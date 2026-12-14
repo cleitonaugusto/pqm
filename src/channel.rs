@@ -17,9 +17,9 @@
 //! ```text
 //! session_key (32 bytes, from ML-KEM encapsulation)
 //!     │
-//!     ├─ SHA3-256(session_key || "pqm-c2-v1")      → C2 package key
-//!     ├─ SHA3-256(session_key || "pqm-telemetry-v1") → telemetry key
-//!     └─ SHA3-256(session_key || "pqm-mesh-v1")    → mesh package key
+//!     ├─ SHA3-256(session_key || "pqm-registry-v1")  → registry → installer key
+//!     ├─ SHA3-256(session_key || "pqm-telemetry-v1") → installer → registry key
+//!     └─ SHA3-256(session_key || "pqm-peer-v1")      → installer ↔ installer key
 //! ```
 //!
 //! # Wire format
@@ -30,12 +30,12 @@
 //!
 //! # Example
 //!
-//! ```rust,no_run,ignore
+//! ```rust
 //! use pqm::channel::{AuthChannel, ChannelDomain};
 //!
 //! let session_key = [0u8; 32]; // from ML-KEM in production
-//! let tx = AuthChannel::new(&session_key, ChannelDomain::C2);
-//! let rx = AuthChannel::new(&session_key, ChannelDomain::C2);
+//! let tx = AuthChannel::new(&session_key, ChannelDomain::Registry);
+//! let rx = AuthChannel::new(&session_key, ChannelDomain::Registry);
 //!
 //! let packet = tx.sign(b"express@4.18.2", 1);
 //! let (payload, nonce) = rx.verify(&packet, 0).expect("must succeed");
@@ -55,12 +55,12 @@ pub const OVERHEAD: usize = 40;
 /// Domain separation label for each logical package type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelDomain {
-    /// Inbound command & control packages (registry → installer).
-    C2,
+    /// Package metadata and artifacts sent by the registry (registry → installer).
+    Registry,
     /// Telemetry packages (installer → registry monitoring).
     Telemetry,
-    /// Mesh packages (installer ↔ installer).
-    Mesh,
+    /// Peer-to-peer cache sharing (installer ↔ installer).
+    Peer,
     /// Custom domain — provide your own salt.
     Custom(&'static [u8]),
 }
@@ -68,9 +68,9 @@ pub enum ChannelDomain {
 impl ChannelDomain {
     pub(crate) fn salt(self) -> &'static [u8] {
         match self {
-            Self::C2        => b"pqm-c2-v1",
+            Self::Registry  => b"pqm-registry-v1",
             Self::Telemetry => b"pqm-telemetry-v1",
-            Self::Mesh      => b"pqm-mesh-v1",
+            Self::Peer      => b"pqm-peer-v1",
             Self::Custom(s) => s,
         }
     }
@@ -78,7 +78,7 @@ impl ChannelDomain {
 
 /// An authenticated channel backed by a session key and HMAC-SHA3-256.
 ///
-/// Construct one per logical channel (C2, telemetry, mesh) from the same
+/// Construct one per logical channel (registry, telemetry, peer) from the same
 /// session key — domain separation ensures the derived keys are independent.
 pub struct AuthChannel {
     key: Zeroizing<[u8; 32]>,
@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn test_sign_verify_roundtrip() {
-        let (tx, rx) = channel_pair(ChannelDomain::C2);
+        let (tx, rx) = channel_pair(ChannelDomain::Registry);
         let payload = b"express@4.18.2";
         let packet = tx.sign(payload, 1);
         assert_eq!(packet.len(), payload.len() + OVERHEAD);
@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn test_replay_rejected() {
-        let (tx, rx) = channel_pair(ChannelDomain::C2);
+        let (tx, rx) = channel_pair(ChannelDomain::Registry);
         let packet = tx.sign(b"critical_cmd", 10);
         assert!(rx.verify(&packet, 9).is_some());
         assert!(rx.verify(&packet, 10).is_none());
@@ -177,7 +177,7 @@ mod tests {
     #[test]
     fn test_tampered_payload_rejected() {
         let (tx, rx) = channel_pair(ChannelDomain::Telemetry);
-        let mut packet = tx.sign(b"altitude=50.0", 1);
+        let mut packet = tx.sign(b"install-report:express@4.18.2", 1);
         packet[0] ^= 0xFF;
         assert!(rx.verify(&packet, 0).is_none());
     }
@@ -185,16 +185,16 @@ mod tests {
     #[test]
     fn test_domain_separation() {
         let key = [0xABu8; 32];
-        let c2   = AuthChannel::new(&key, ChannelDomain::C2);
-        let mesh = AuthChannel::new(&key, ChannelDomain::Mesh);
-        // A C2-signed packet must NOT verify on the mesh channel
-        let packet = c2.sign(b"cmd", 1);
-        assert!(mesh.verify(&packet, 0).is_none(), "cross-domain must fail");
+        let registry = AuthChannel::new(&key, ChannelDomain::Registry);
+        let peer     = AuthChannel::new(&key, ChannelDomain::Peer);
+        // A registry-signed packet must NOT verify on the peer channel
+        let packet = registry.sign(b"cmd", 1);
+        assert!(peer.verify(&packet, 0).is_none(), "cross-domain must fail");
     }
 
     #[test]
     fn test_empty_payload() {
-        let (tx, rx) = channel_pair(ChannelDomain::C2);
+        let (tx, rx) = channel_pair(ChannelDomain::Registry);
         let packet = tx.sign(b"", 1);
         let (data, _) = rx.verify(&packet, 0).unwrap();
         assert!(data.is_empty());
@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn test_short_packet_rejected() {
-        let (_, rx) = channel_pair(ChannelDomain::C2);
+        let (_, rx) = channel_pair(ChannelDomain::Registry);
         assert!(rx.verify(&[0u8; OVERHEAD - 1], 0).is_none());
         assert!(rx.verify(&[], 0).is_none());
     }

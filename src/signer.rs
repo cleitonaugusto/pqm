@@ -2,16 +2,16 @@
 
 //! Signing backend abstraction for ML-DSA-87.
 //!
-//! The `Signer` trait decouples signing callers from the key storage backend.
-//! Production firmware selects the backend at build time:
+//! The `Signer` trait decouples signing callers from the key storage backend,
+//! so a registry can move its key into an HSM without touching call sites.
 //!
-//! | Backend | Use case |
-//! |---|---|
-//! | `InMemorySigner` | Development, embedded, keys in Zeroizing RAM |
-//! | `Pkcs11Signer` | HSM-backed key storage (requires `pkcs11` feature) |
-//! | `Tpm2Signer` | TPM2 key storage on Cortex-A76 / RPi5 (future) |
+//! | Backend | Status | Use case |
+//! |---|---|---|
+//! | [`InMemorySigner`] | available | Development, CI, keys held in process memory |
+//! | PKCS#11 (HSM) | planned | Registry keys that never leave the HSM |
+//! | TPM 2.0 | planned | Build machines with a hardware root of trust |
 //!
-//! All backends produce the same wire format as `SigningKey::sign()`.
+//! All backends produce the same wire format as [`SigningKey::sign`].
 
 use alloc::vec::Vec;
 use crate::dsa::{SigningKey, VerifyingKey};
@@ -40,20 +40,20 @@ impl std::error::Error for SignerError {}
 
 /// ML-DSA-87 signing backend.
 ///
-/// Implementors must be `Send + Sync` — typical flight software authenticates
-/// commands from a single thread, but the bound allows safe multi-threaded use.
+/// Implementors must be `Send + Sync` so one signer can serve concurrent
+/// publish requests.
 pub trait Signer: Send + Sync {
     /// Signs `payload` with `nonce` and returns the full wire packet.
     ///
     /// Wire format: `[ payload | nonce_le8 | ml_dsa_sig_4627 ]`
     ///
     /// The nonce must be strictly increasing. Use `AtomicNonce` or
-    /// `SimpleNonce` from `cleitonq::nonce` to generate nonces.
+    /// `SimpleNonce` from [`crate::nonce`] to generate nonces.
     fn sign(&self, payload: &[u8], nonce: u64) -> Result<Vec<u8>, SignerError>;
 
     /// Returns the verifying key corresponding to this signer.
     ///
-    /// Used by the drone to pre-register the GCS public key.
+    /// Installers pre-register this key in their [`crate::rotation::KeyRegistry`].
     fn verifying_key(&self) -> VerifyingKey;
 }
 
