@@ -9,6 +9,7 @@
 //!
 //! | Algorithm | Standard | Purpose | Module |
 //! |---|---|---|---|
+//! | SLH-DSA-SHAKE-256s | FIPS 205 | Hash-based root signing the key log | `trust` |
 //! | ML-DSA-87 | FIPS 204 | Package signing (non-repudiation) | [`dsa`] |
 //! | ML-KEM-1024 | FIPS 203 | Session key establishment | [`kem`] |
 //! | X25519 + ML-KEM-1024 | hybrid combiner | Defense in depth during PQ transition | [`hybrid`] |
@@ -16,10 +17,11 @@
 //! | Key IDs + revocation | — | Signing-key rotation | [`rotation`] |
 //! | Monotonic nonces | — | Anti-replay | [`nonce`] |
 //!
-//! The lattice arithmetic itself comes from the RustCrypto
-//! [`ml-kem`](https://crates.io/crates/ml-kem) and
-//! [`ml-dsa`](https://crates.io/crates/ml-dsa) crates; PQM adds the wire
-//! formats, anti-replay, key rotation and key-file handling around them.
+//! The signature and KEM arithmetic comes from the RustCrypto
+//! [`ml-kem`](https://crates.io/crates/ml-kem),
+//! [`ml-dsa`](https://crates.io/crates/ml-dsa) and
+//! [`slh-dsa`](https://crates.io/crates/slh-dsa) crates; PQM adds the wire
+//! formats, anti-replay, the trust chain and key-file handling around them.
 //!
 //! ## Features
 //!
@@ -27,6 +29,8 @@
 //! |---|---|---|
 //! | `std` | yes | OS CSPRNG, key files on disk (secret files written `0600`) |
 //! | `hybrid` | yes | [`hybrid::HybridEncapsulator`] / [`hybrid::HybridDecapsulator`] |
+//! | `trust` | yes | `trust`: SLH-DSA root and hash-chained key log |
+//! | `cli` | yes | the `pqm` binary |
 //!
 //! With `--no-default-features` the crate is `no_std + alloc`: bring your own
 //! RNG through the `*_from_rng` / `*_with_rng` constructors.
@@ -115,6 +119,8 @@ pub mod kem;
 pub mod nonce;
 pub mod rotation;
 pub mod signer;
+#[cfg(feature = "trust")]
+pub mod trust;
 
 /// Convenience re-exports for the most common types.
 pub mod prelude {

@@ -20,23 +20,28 @@ rand_core = "0.10"
 hmac = "0.12"
 sha3 = "0.10"
 zeroize = "1.7"
-getrandom = { version = "0.4", optional = true }
+getrandom = { version = "0.4", optional = true, features = ["sys_rng"] }
 
 # CLI only (feature "cli"): lockfile and compliance-report JSON
 serde = { version = "1.0", features = ["derive"], optional = true }
 serde_json = { version = "1.0", optional = true }
 
+# Hash-based root of trust for the key log (feature "trust")
+slh-dsa = { version = "0.2", optional = true, default-features = false, features = ["alloc"] }
+
 # Classical half of the hybrid key exchange (feature "hybrid")
 x25519-dalek = { version = "2", features = ["static_secrets"], optional = true }
 
 [features]
-default = ["std", "hybrid", "cli"]
+default = ["std", "hybrid", "trust", "cli"]
 # OS CSPRNG, file I/O for keys. Without it the crate is no_std + alloc.
 std = ["ml-kem/getrandom", "dep:getrandom"]
 # X25519 + ML-KEM-1024 hybrid key establishment.
 hybrid = ["std", "dep:x25519-dalek"]
+# SLH-DSA-rooted, hash-chained key log (`pqm::trust`).
+trust = ["dep:slh-dsa"]
 # The `pqm` command-line tool.
-cli = ["std", "hybrid", "dep:serde", "dep:serde_json"]
+cli = ["std", "hybrid", "trust", "dep:serde", "dep:serde_json"]
 
 [[bin]]
 name = "pqm"
@@ -47,3 +52,18 @@ required-features = ["cli"]
 [[test]]
 name = "cli"
 required-features = ["cli"]
+
+# SLH-DSA and SHA-3 are very slow unoptimised; keep debug builds and tests usable.
+# (pqm itself too: the generic SLH-DSA code is monomorphised inside this crate.)
+[profile.dev.package.pqm]
+opt-level = 2
+[profile.dev.package.slh-dsa]
+opt-level = 3
+[profile.dev.package.sha3]
+opt-level = 3
+[profile.dev.package.keccak]
+opt-level = 3
+[profile.dev.package.ml-dsa]
+opt-level = 3
+[profile.dev.package.ml-kem]
+opt-level = 3
