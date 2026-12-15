@@ -48,7 +48,8 @@ Don't try to sell to everyone. Start with who **has the problem and budget**:
 | ✅ CLI workflow (init/publish/verify/install/rotate-key/keys/compliance-report/hybrid) | **Real cryptography, end-to-end tested** |
 | ✅ Cryptographic primitives (ML-KEM-1024 + ML-DSA-87, NIST Category 5) | **Verified via cargo test** |
 | ✅ Lockfile format `pqm.lock/v1` with ML-DSA-87 + SHA3-256 + pinned key fingerprints | **Defined and tested** |
-| ✅ 60 tests (45 unit, 9 CLI end-to-end, 6 doctests) + CI | **Quality gate** |
+| ✅ SLH-DSA root of trust + hash-chained key log (no classical algorithm in the trust chain) | **Differentiator** |
+| ✅ 70 tests (52 unit, 11 CLI end-to-end, 7 doctests) + CI on stable and MSRV | **Quality gate** |
 | 🎯 **Key metric:** 3-5 enterprise conversations about compliance needs | **Next step** |
 
 **Weekly objectives:**
@@ -156,14 +157,18 @@ Don't try to sell to everyone. Start with who **has the problem and budget**:
 - ✅ Primitivas criptográficas: ML-KEM-1024 + ML-DSA-87 verificadas e testadas
 - ✅ Roadmap 4 fases reestruturado com posição estratégica
 - ✅ Documentação: README.md + ROADMAP.md atualizados com positioning estratégico
-- ✅ 60 testes passando (unitários, end-to-end do CLI e doctests) + CI
+- ✅ 70 testes passando (unitários, end-to-end do CLI e doctests) + CI
 - ✅ Relatórios de compliance que re-verificam cada pacote (`pqm compliance-report`)
 - ✅ Audit log append-only e rotação/revogação de chaves
+- ✅ **Raiz de confiança SLH-DSA (FIPS 205) + log de chaves encadeado por hash**: instaladores
+  verificam pacotes com apenas a impressão digital da raiz (`pqm verify --trust --root`)
 
 **Próximos (Fase 2 - Compliance Features):**
 - 🔄 Políticas de rotação (idade mínima/máxima de chave)
+- 🔄 Testemunhas (witnesses) que co-assinam o head do log, contra ataques de congelamento
 - 🔄 `pqm-hybrid-v2`: combinador que vincula ciphertext e chaves públicas (estilo X-Wing)
-- 🔄 Avisos de revogação assinados e distribuição de chaves do registry
+- 🔄 Co-assinatura Ed25519 opcional e chaves cifradas em repouso
+- 🔄 Envelope DSSE/in-toto para interoperar com SLSA
 - 🔄 DSSE attestation validation
 - 🔄 Migração `pqm migrate` de package.json
 

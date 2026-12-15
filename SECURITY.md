@@ -18,20 +18,32 @@ PQM aims to ensure that an installer only accepts package content that was
 signed by a key it trusts and that has not been revoked, even against an
 adversary who will later have a cryptographically relevant quantum computer.
 
+Trust is anchored in one SLH-DSA-SHAKE-256s root key, identified by the SHA3-256
+fingerprint of its public key. The root signs a hash-chained log of operational
+ML-DSA-87 key events (see `src/trust.rs`).
+
 In scope:
 
 - Forged or altered package content and signatures.
-- Use of a signature under a revoked key.
-- Substitution of a pinned public key file (detected through its SHA3-256 fingerprint).
+- Use of a signature under a revoked key, once the installer has a log containing the revocation.
+- Substitution of the root public key (rejected by fingerprint pinning).
+- Forged, edited, reordered or transplanted key-log entries.
+- A future break of ML-DSA: the root's security does not depend on lattices.
 - Replay of authenticated channel messages (`channel`, `dsa` nonces).
 
 Out of scope today:
 
-- Compromise of the machine holding the signing seed (use an HSM-backed `Signer`; planned).
+- Compromise of the machine holding the root or signing seeds. Seeds are protected by
+  file permissions only, not encrypted at rest. Keep `root.key` offline.
 - Initial distribution of the registry's public key to installers.
 - Side channels in the underlying `ml-kem` / `ml-dsa` / `x25519-dalek` implementations.
 
 ## Known limitations
+
+- **Freshness.** An old but authentic key log verifies. An attacker who controls
+  distribution can withhold a revocation (a freeze attack). Mitigation for now is to
+  compare the log head across independent sources. Cosigned heads (witnesses) are planned.
+- **Timestamps** in the key log are asserted by the root holder, not by a time authority.
 
 - **Hybrid combiner.** `derive_hybrid_session_key` is `SHA3-256(x25519_ss ‖ ml_kem_ss ‖ label)`.
   It does not bind the ML-KEM ciphertext or the X25519 public keys. X-Wing does both.

@@ -32,9 +32,19 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **`pqm::trust`: an SLH-DSA-rooted key log.** An SLH-DSA-SHAKE-256s (FIPS 205) root key
+  signs every operational key event (add, retire, revoke) into an append-only,
+  hash-chained log. Installers pin a 32-byte root fingerprint and replay the log
+  to learn every key and revocation. The root's security does not depend on lattices.
+- CLI: `export-trust`, `log`, and `verify --trust <bundle> --root <fingerprint>`, so
+  installers can verify packages with no project and no keys of their own.
+  `rotate-key` and `--revoke` are now root-signed log entries, and the lockfile pins
+  the root fingerprint instead of storing key statuses.
+- `examples/timings.rs` with measured latency and sizes for every operation.
 - `pqm keys` and `pqm rotate-key --revoke <id>`; public keys pinned by fingerprint.
 - `hybrid::x25519_public_key` and `RotatingSigningKey::from_signing_key` / `signing_key`.
-- End-to-end CLI test suite (`tests/cli.rs`); all doc examples now compile and run.
+- End-to-end CLI test suite (`tests/cli.rs`), including forged key logs and substituted
+  roots; all doc examples now compile and run.
 - CI (test on stable and MSRV 1.87, feature matrix, clippy, rustdoc), `SECURITY.md`,
   license files, crate metadata.
 

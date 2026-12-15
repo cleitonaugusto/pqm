@@ -38,6 +38,10 @@ jobs:
         run: cargo test --lib --no-default-features --features std
       - name: std + hybrid
         run: cargo test --lib --no-default-features --features hybrid
+      - name: no_std + trust
+        run: cargo build --lib --no-default-features --features trust
+      - name: std + trust
+        run: cargo test --lib --no-default-features --features std,trust
 
   lint:
     runs-on: ubuntu-latest

@@ -4,145 +4,208 @@
 ![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
 ![no_std](https://img.shields.io/badge/no__std-alloc-green)
 
-**Post-quantum package signing and verification for the software supply chain.**
+**Post-quantum package signing with a hash-based root of trust.**
 
 A signature made today with RSA or ECDSA can be forged once a large enough quantum
-computer exists, and package signatures live for years. PQM signs packages with
-**ML-DSA-87** (FIPS 204), establishes session keys with **ML-KEM-1024** (FIPS 203),
-and can combine ML-KEM with X25519 so an attacker has to break both.
+computer exists, and package signatures live for years. Swapping in a post-quantum
+signature algorithm solves half the problem. The other half is how installers learn
+which keys to trust, how keys rotate, and how a compromised key gets revoked, all
+without a classical algorithm anywhere in the chain.
 
-PQM ships as two things:
+PQM covers both halves with two tiers of keys built on **different hardness assumptions**:
 
-- **`pqm` crate**: a small, `no_std`-capable Rust library with wire formats, anti-replay
-  nonces, key rotation and revocation built around the RustCrypto
-  [`ml-dsa`](https://crates.io/crates/ml-dsa) and [`ml-kem`](https://crates.io/crates/ml-kem) crates.
-- **`pqm` CLI**: signs, verifies and installs package artifacts with a lockfile,
-  an audit log and a compliance report that re-verifies everything it lists.
+| Tier | Algorithm | Security rests on | Signs | Kept |
+|---|---|---|---|---|
+| Root | **SLH-DSA-SHAKE-256s** (FIPS 205) | SHA-3 only | key events | offline |
+| Operational | **ML-DSA-87** (FIPS 204) | module lattices | packages | online |
+
+The root signs every key event (add, retire, revoke) into an append-only,
+hash-chained **key log**. An installer pins one 32-byte root fingerprint and can then
+verify any package, learn every rotation and revocation, and detect a rewritten history,
+with no other trusted channel. If a lattice attack ever breaks ML-DSA, the hash-based
+root still stands and can revoke and replace every operational key.
+
+## How PQM compares
+
+As of December 2026, from each project's public documentation:
+
+| | PQM | Sigstore / cosign | pqsign | GPG / minisign |
+|---|---|---|---|---|
+| Post-quantum package signatures | ✓ ML-DSA-87 | experimental, not on public-good infra | ✓ hybrid Ed25519 + ML-DSA-65 | ✗ |
+| NIST security category | 5 | — | 3 | — |
+| Signed key rotation and revocation | ✓ root-signed key log | via certificates and transparency log (classical) | ✗ | partial (classical) |
+| Root of trust independent of lattices | ✓ SLH-DSA (hash-based) | ✗ | ✗ | ✗ |
+| Verify with only a pinned fingerprint, offline | ✓ | needs online roots / TUF | ✓ single key | ✓ single key |
+| Classical co-signature (Ed25519) | planned | ✓ (classical only today) | ✓ | ✓ (classical only) |
+| Secret keys encrypted at rest | ✗ (file permissions) | keyless / KMS | ✓ Argon2id + XChaCha20 | ✓ |
+| `no_std` library | ✓ | ✗ | not documented | ✗ |
+
+Sigstore is the right answer for keyless, identity-based signing and will matter more as
+its ML-DSA support matures. PQM targets the case it does not cover yet: publishers who
+manage their own keys and want the whole chain post-quantum today.
 
 ## Quick start
 
 ```console
 $ cargo install --path .
+
+# Publisher
 $ pqm init
-Generated ML-DSA-87 signing key 1
-  fingerprint  5b0e8976011e136451e72a6e2890eac9279f0bacebd16542558c3f82509d4b2b
-Initialised .pqm/ (lockfile, keys, signature store, content-addressed store)
+Generating SLH-DSA-SHAKE-256s root key (hash-based, FIPS 205)...
+Initialised .pqm/ with ML-DSA-87 signing key 1, added to the root-signed key log.
+
+Root fingerprint (publish this; installers pin it):
+  fc28082f1a35bdb5beca462551d05dc7134a54f4a461682634c4afbb305d62c2
 
 $ pqm publish app.tgz --name app@1.0.0
 Signed app@1.0.0
-  sha3-256   eead70d16a2ff2048a5046d84a481b0f6f9a9b298aabf75fa6dcae13e6e58853
+  sha3-256   890c10611551ba3b8554b5264ec642455ad7ad79aaf89c5d28ae94275837c914
   key        1 (ML-DSA-87)
-  nonce      1
   signature  app.tgz.pqmsig (4727 bytes)
 
-$ pqm install app.tgz
-Installed app@1.0.0 -> .pqm/cas/eead70d16a2ff2048a5046d84a481b0f6f9a9b298aabf75fa6dcae13e6e58853
+$ pqm export-trust trust.pqmtrust
 
-$ echo backdoor >> app.tgz && pqm verify app.tgz
-error: verification FAILED for app.tgz: content does not match the signature (signed sha3-256 eead70d16a2ff204, file has 0d4545c4634be826)
+# Installer: no project, no keys, just the files and the pinned fingerprint
+$ pqm verify app.tgz --trust trust.pqmtrust --root fc28082f…5d62c2
+Verified app@1.0.0
+  key        1 (ML-DSA-87, active)
+  key log    1 entries, head b9c54f6ddd8df1b3
+
+# Publisher rotates, then revokes the old key; every event is root-signed
+$ pqm rotate-key && pqm rotate-key --revoke 1 && pqm log
+SEQ  TIME        EVENT    HASH              PREV
+0    1797293656  add 1    b9c54f6ddd8df1b3  0079cbc72cc778cd
+1    1797293661  add 2    16f6f96dd3a1709a  b9c54f6ddd8df1b3
+2    1797293664  retire 1 0c8de9ce1abbc67a  16f6f96dd3a1709a
+3    1797293667  revoke 1 221fb65a67466599  0c8de9ce1abbc67a
+
+# Installer with the refreshed bundle
+$ pqm verify app.tgz --trust trust.pqmtrust --root fc28082f…5d62c2
+error: verification FAILED for app.tgz: signed by revoked key 1
 ```
 
 | Command | What it does |
 |---|---|
-| `pqm init` | Creates `.pqm/` and an ML-DSA-87 signing key (secret seed stored `0600`) |
-| `pqm publish <file> [--name N]` | Signs `{name, SHA3-256, size}` and writes `<file>.pqmsig` |
-| `pqm verify <file> [--sig S]` | Checks the signature, the key's status and the content digest |
-| `pqm install <file> [--sig S]` | Verifies, then stores the file in the content-addressed store |
-| `pqm rotate-key [--revoke ID]` | Starts a new key (old signatures stay valid) or revokes an old one |
-| `pqm keys` | Lists keys with their SHA3-256 fingerprints and status |
-| `pqm compliance-report [--format json]` | Re-verifies every package now; exits non-zero on any failure |
-| `pqm hybrid` | Runs a live X25519 + ML-KEM-1024 exchange with fresh keys |
+| `pqm init` | Creates `.pqm/`, an SLH-DSA root, ML-DSA-87 key 1 and the key log |
+| `pqm publish <file> [--name N]` | Signs `{name, SHA3-256, size}`; writes `<file>.pqmsig` |
+| `pqm verify <file> [--trust B --root FP]` | Checks key status, signature and digest, in a project or anywhere |
+| `pqm install <file>` | Verifies, then stores the file in the content-addressed store |
+| `pqm rotate-key [--revoke ID]` | Root-signs a new key (old one retired), or a revocation |
+| `pqm export-trust <out>` | Writes the root public key + key log for installers |
+| `pqm keys` / `pqm log` | Key status / the full hash-chained history |
+| `pqm compliance-report [--format json]` | Re-verifies the key log and every package; non-zero exit on failure |
+| `pqm hybrid` | Runs a live X25519 + ML-KEM-1024 key exchange |
 
-Every failed check exits with a non-zero status, so the commands can gate CI.
+Every failed check exits non-zero, so the commands can gate CI.
+
+## Performance
+
+`cargo run --release --example timings` on an Intel Core i7-10750H, one core:
+
+| Operation | Median | Output |
+|---|---:|---:|
+| ML-DSA-87 sign package statement | 0.53 ms | 4627 B signature |
+| ML-DSA-87 verify | 0.23 ms | |
+| ML-KEM-1024 encapsulate / decapsulate | 0.15 / 0.30 ms | 1568 B ciphertext |
+| Hybrid X25519 + ML-KEM-1024 encapsulate / decapsulate | 0.22 / 0.37 ms | |
+| SLH-DSA-SHAKE-256s root keygen | 170 ms | 64 B public key |
+| Key log append (root signature) | 2.0 s | 29 792 B signature |
+| Key log verify, 10 entries | 64 ms | 324 548 B log |
+
+Packages are signed and verified in under a millisecond. The slow, large SLH-DSA
+signature appears only on key events, which happen a handful of times per year.
+That trade is why the root uses the "s" (small) parameter set.
 
 ## Library
 
 ```rust
 use pqm::dsa::SigningKey;
+use pqm::rotation::{KeyId, RotatingSigningKey};
+use pqm::trust::{Event, KeyLog, RootKey};
 
-let sk = SigningKey::generate();
-let vk = sk.verifying_key();
+let root = RootKey::generate();
+let pinned = root.verifying_key().fingerprint();
 
-let packet = sk.sign(b"express@4.18.2,sha3-256:abc123", 1);
-let (payload, nonce) = vk.verify(&packet, 0).expect("valid signature");
-assert_eq!(payload, b"express@4.18.2,sha3-256:abc123");
-assert!(vk.verify(&packet, nonce).is_none()); // replay rejected
+let key = RotatingSigningKey::from_signing_key(KeyId(1), SigningKey::generate());
+let mut log = KeyLog::new();
+log.append(&root, Event::Add(KeyId(1), key.verifying_key()), 1_700_000_000)?;
+
+// Installer side: only `pinned` is trusted a priori.
+let state = log.verify(&root.verifying_key(), &pinned)?;
+let packet = key.sign(b"express@4.18.2", 1);
+assert!(state.registry().verify(&packet, 0).is_some());
 ```
 
 | Module | Provides |
 |---|---|
+| `trust` | SLH-DSA root, hash-chained key log, replay into a trust state (feature `trust`) |
 | `dsa` | ML-DSA-87 signing; packet = `payload ‖ nonce ‖ signature` |
+| `rotation` | Key IDs, `KeyRegistry` with multiple active keys and revocation |
 | `kem` | ML-KEM-1024 key pairs, encapsulation, key files |
 | `hybrid` | X25519 + ML-KEM-1024 key establishment (feature `hybrid`) |
 | `channel` | HMAC-SHA3-256 authenticated messages with per-domain keys |
-| `rotation` | Key IDs, `KeyRegistry` with multiple active keys and revocation |
 | `nonce` | Monotonic nonce generators and replay trackers (lock-free variant) |
 | `signer` | `Signer` trait so keys can move into an HSM later |
-
-### Features
 
 | Feature | Default | Enables |
 |---|---|---|
 | `std` | ✓ | OS CSPRNG, key files on disk |
-| `hybrid` | ✓ | `HybridEncapsulator` / `HybridDecapsulator` (X25519 via `x25519-dalek`) |
+| `trust` | ✓ | `pqm::trust` (SLH-DSA via `slh-dsa`) |
+| `hybrid` | ✓ | X25519 via `x25519-dalek` |
 | `cli` | ✓ | The `pqm` binary (adds `serde`, `serde_json`) |
 
-`cargo build --no-default-features` gives a `no_std + alloc` library. Use the
-`*_from_rng` / `*_with_rng` functions to supply a hardware RNG.
+`--no-default-features` gives a `no_std + alloc` library (with or without `trust`).
+Supply a hardware RNG through the `*_from_rng` / `*_with_rng` functions.
 
 ## Design
 
-```
-src/
-├── lib.rs       crate docs, prelude
-├── dsa.rs       ML-DSA-87 signing / verification
-├── kem.rs       ML-KEM-1024 key establishment
-├── hybrid.rs    X25519 + ML-KEM-1024 combiner
-├── channel.rs   HMAC-SHA3-256 authenticated channel
-├── rotation.rs  key IDs, registry, revocation
-├── nonce.rs     anti-replay nonces
-├── signer.rs    signing-backend trait
-└── main.rs      the `pqm` CLI
-```
-
-- **Signed statement.** `publish` signs `pqm-pkg-v1 \n name \n sha3-256 \n size`, not the raw
-  file. Verification recomputes the digest, so a valid signature over different bytes is useless.
-- **Key rotation without downtime.** Each signature carries a 4-byte key ID. Rotation marks the
-  old key *retired* (still verifies). Revocation rejects it outright, even for valid signatures.
-- **Pinned keys.** The lockfile pins each public key by SHA3-256 fingerprint. A swapped `.pub`
-  file is detected before any signature is checked.
-- **Crash-safe lockfile.** Writes go to a temp file and are renamed into place.
-- **Secrets.** Seed files are created `0600` inside a `0700` directory. In-memory secrets use `Zeroizing`.
+- **Key log.** Each entry is `"pqm-keylog-v1" ‖ seq ‖ prev ‖ timestamp ‖ event`, signed by
+  the root with the FIPS 205 context string `pqm-keylog-v1`. `prev` is the SHA3-256 of the
+  previous entry and signature. The first `prev` commits to the root public key, so a log
+  cannot be transplanted to another root. Replay enforces the rules: key IDs are never
+  reused, and a revoked key stays revoked.
+- **Signed statement.** `publish` signs `pqm-pkg-v1 \n name \n sha3-256 \n size`, not the
+  raw file. Verification recomputes the digest, so a valid signature over other bytes is useless.
+- **Retire vs. revoke.** Rotation retires the old key, so existing signatures still verify.
+  Revocation rejects them outright, even when cryptographically valid.
+- **Pinning.** The lockfile and installers pin the root fingerprint. A swapped `root.pub`
+  is rejected before any signature is checked.
+- **Secrets.** Root and signing seeds are created `0600` inside a `0700` directory with
+  `create_new` (never overwritten). In-memory secrets use `Zeroizing`.
+  The lockfile and key log are written atomically (write, then rename).
 
 ## Testing
 
 ```console
-$ cargo test                               # 45 unit, 9 end-to-end CLI, 6 doctests
-$ cargo test --no-default-features --lib   # no_std + alloc build
+$ cargo test                                # 52 unit, 11 end-to-end CLI, 7 doctests
+$ cargo test --lib --no-default-features    # no_std + alloc
 $ cargo clippy --all-targets -- -D warnings
 ```
 
-The end-to-end suite in `tests/cli.rs` runs the real binary against tampered content, tampered
-signatures, signatures from a different key with the same ID, revoked keys and a corrupted
-content-addressed store.
+The end-to-end suite (`tests/cli.rs`) runs the real binary against tampered content,
+tampered signatures, a foreign key with the same ID, revoked keys, a corrupted
+content-addressed store, a forged key-log entry, a substituted root key and a wrong
+pinned fingerprint. It also covers an installer that has nothing but the bundle and the
+fingerprint. CI runs on stable and MSRV 1.87 across the feature matrix.
 
 ## Security
 
-PQM has **not** been independently audited. Read [SECURITY.md](SECURITY.md) before relying on it.
-Known limitations:
+PQM has **not** been independently audited. Read [SECURITY.md](SECURITY.md). Known limitations:
 
-- **Hybrid combiner.** It hashes the two shared secrets only. It does not yet bind the ciphertext
-  and public keys the way [X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) does.
-- **CNSA 2.0.** The parameter sets (ML-KEM-1024, ML-DSA-87) are the ones CNSA 2.0 requires.
-  CNSA 2.0 specifies SHA-384/512 for hashing, though, and PQM digests packages with SHA3-256.
-- **Trust distribution.** The CLI keeps public keys in the local project. Distributing registry
-  keys to installers (and signed revocation notices) is not implemented yet.
-- **No registry or network transport.** Packages are local files today.
+- **Freshness.** A key log replayed from an old bundle is internally valid, so an attacker
+  who controls distribution could withhold a revocation. Compare the log head across
+  sources, or wait for the planned witness and transparency support.
+- **Hybrid KEM combiner.** It does not yet bind the ciphertext and public keys the way
+  [X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) does.
+- **CNSA 2.0.** The parameter sets match CNSA 2.0 (ML-KEM-1024, ML-DSA-87), but CNSA 2.0
+  specifies SHA-384/512 for hashing and PQM digests packages with SHA3-256.
+- **No registry transport.** Packages and bundles are files. Distribution is up to you.
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md). Next steps: `pqm-hybrid-v2` with ciphertext and public-key
-binding, signed revocation notices, a registry protocol over the hybrid channel, and HSM signers.
+See [ROADMAP.md](ROADMAP.md). Next: key-log witnesses (cosigned heads) for freshness,
+`pqm-hybrid-v2` with X-Wing-style binding, an optional Ed25519 co-signature for
+classical defense in depth, a DSSE/in-toto envelope, and HSM-backed signers.
 
 ## License
 
