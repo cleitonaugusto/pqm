@@ -62,7 +62,7 @@ pub trait Signer: Send + Sync {
 /// The ML-DSA-87 signing key lives in a `Zeroizing`-wrapped buffer and is
 /// overwritten when this struct is dropped. Suitable for:
 ///
-/// - Embedded companion computers where key is loaded from HSM at boot
+/// - Embedded targets that load the key from secure storage at boot
 /// - Development environments
 /// - Environments without PKCS#11/TPM2 support
 pub struct InMemorySigner {
@@ -101,8 +101,6 @@ impl Signer for InMemorySigner {
 mod tests {
     use super::*;
     use crate::dsa::VerifyingKey;
-    #[cfg(not(feature = "std"))]
-    use alloc::boxed::Box;
 
     #[cfg(feature = "std")]
     #[test]
@@ -111,9 +109,9 @@ mod tests {
         let vk = sk.verifying_key();
         let signer = InMemorySigner::new(sk);
 
-        let packet = signer.sign(b"ARM 1", 42).unwrap();
+        let packet = signer.sign(b"pkg@1.0.0", 42).unwrap();
         let (payload, nonce) = vk.verify(&packet, 0).expect("valid signature");
-        assert_eq!(payload, b"ARM 1");
+        assert_eq!(payload, b"pkg@1.0.0");
         assert_eq!(nonce, 42);
     }
 
@@ -124,7 +122,7 @@ mod tests {
         let s2 = InMemorySigner::from_seed(&seed).unwrap();
 
         let vk: VerifyingKey = s1.verifying_key();
-        let packet = s2.sign(b"HOLD", 1).unwrap();
+        let packet = s2.sign(b"pkg@2.0.0", 1).unwrap();
         assert!(vk.verify(&packet, 0).is_some());
     }
 
@@ -135,7 +133,7 @@ mod tests {
         let vk = sk.verifying_key();
         let signer = InMemorySigner::new(sk);
 
-        let packet = signer.sign(b"DISARM", 10).unwrap();
+        let packet = signer.sign(b"pkg@3.0.0", 10).unwrap();
         assert!(vk.verify(&packet, 10).is_none()); // nonce 10 not > last_accepted 10
         assert!(vk.verify(&packet, 9).is_some());  // 10 > 9 — accepted
     }
@@ -147,7 +145,7 @@ mod tests {
         let vk = sk.verifying_key();
         let signer: Box<dyn Signer> = Box::new(InMemorySigner::new(sk));
 
-        let packet = signer.sign(b"WAYPOINT", 5).unwrap();
+        let packet = signer.sign(b"pkg@4.0.0", 5).unwrap();
         assert!(vk.verify(&packet, 0).is_some());
     }
 }

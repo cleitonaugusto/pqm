@@ -183,7 +183,7 @@ mod tests {
         let mut registry = KeyRegistry::new();
         registry.register(signer.id(), signer.verifying_key());
 
-        let packet = signer.sign(b"land=true", 1);
+        let packet = signer.sign(b"pkg@1.0.0", 1);
         assert!(registry.verify(&packet, 0).is_some(), "valid before revocation");
 
         registry.revoke(KeyId(7));

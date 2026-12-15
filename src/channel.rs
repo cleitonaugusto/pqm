@@ -168,7 +168,7 @@ mod tests {
     #[test]
     fn test_replay_rejected() {
         let (tx, rx) = channel_pair(ChannelDomain::Registry);
-        let packet = tx.sign(b"critical_cmd", 10);
+        let packet = tx.sign(b"critical-update", 10);
         assert!(rx.verify(&packet, 9).is_some());
         assert!(rx.verify(&packet, 10).is_none());
         assert!(rx.verify(&packet, 11).is_none());
