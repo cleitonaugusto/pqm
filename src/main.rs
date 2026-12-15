@@ -2,26 +2,33 @@
 
 //! `pqm` — post-quantum package signing, verification and installation.
 //!
-//! Every command operates on a project-local `.pqm/` directory:
+//! Every publisher command operates on a project-local `.pqm/` directory:
 //!
 //! ```text
 //! .pqm/
-//! ├── pqm.lock            # keys, packages, nonces (JSON)
-//! ├── audit.log           # append-only record of every publish/install/revoke
+//! ├── pqm.lock               # root fingerprint, packages, nonces (JSON)
+//! ├── keylog                 # SLH-DSA-signed, hash-chained key events
+//! ├── audit.log              # append-only record of every operation
 //! ├── keys/
-//! │   ├── signing-<id>.key   # ML-DSA-87 seed, mode 0600
-//! │   └── signing-<id>.pub   # ML-DSA-87 verifying key (2592 bytes)
-//! ├── sigs/<sha3>.pqmsig  # signature for each package, by digest
-//! └── cas/<sha3>          # installed packages, content-addressed
+//! │   ├── root.key           # SLH-DSA-SHAKE-256s root, mode 0600 — move offline
+//! │   ├── root.pub
+//! │   └── signing-<id>.key   # ML-DSA-87 seeds, mode 0600
+//! ├── sigs/<sha3>.pqmsig     # signature for each package, by digest
+//! └── cas/<sha3>             # installed packages, content-addressed
 //! ```
+//!
+//! Installers need none of this: `pqm verify --trust <bundle> --root <fp>`
+//! checks a package with only the publisher's trust bundle and the root
+//! fingerprint they pinned.
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use pqm::dsa::{SigningKey, VerifyingKey};
-use pqm::rotation::{KeyId, KeyRegistry, RotatingSigningKey, ID_OVERHEAD};
+use pqm::dsa::SigningKey;
+use pqm::rotation::{KeyId, RotatingSigningKey, ID_OVERHEAD};
+use pqm::trust::{Event, KeyLog, KeyStatus, RootKey, RootVerifyingKey, TrustState, ROOT_VK_BYTES};
 use serde::{Deserialize, Serialize};
 use sha3::{Digest, Sha3_256};
 
@@ -29,6 +36,8 @@ const ROOT: &str = ".pqm";
 const LOCKFILE_FORMAT: &str = "pqm.lock/v1";
 /// Domain label at the start of every signed package statement.
 const PAYLOAD_TAG: &str = "pqm-pkg-v1";
+/// Magic bytes of an exported trust bundle: root public key + key log.
+const BUNDLE_MAGIC: &[u8; 8] = b"PQMTRST1";
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -38,37 +47,18 @@ type Result<T> = std::result::Result<T, String>;
 struct Lockfile {
     format: String,
     algorithms: Algorithms,
-    active_key: u32,
+    /// SHA3-256 of the SLH-DSA root verifying key.
+    root_fingerprint: String,
     next_nonce: u64,
-    keys: Vec<KeyEntry>,
     packages: Vec<PackageEntry>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Algorithms {
+    root: String,
     signature: String,
     digest: String,
     key_establishment: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-enum KeyStatus {
-    /// Used for new signatures.
-    Active,
-    /// No longer signs, but its past signatures still verify.
-    Retired,
-    /// Signatures under this key are rejected.
-    Revoked,
-}
-
-#[derive(Serialize, Deserialize)]
-struct KeyEntry {
-    id: u32,
-    /// SHA3-256 of the encoded verifying key.
-    fingerprint: String,
-    status: KeyStatus,
-    created_at: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -98,11 +88,17 @@ impl Project {
     fn lock_path(&self) -> PathBuf {
         self.root.join("pqm.lock")
     }
+    fn keylog_path(&self) -> PathBuf {
+        self.root.join("keylog")
+    }
+    fn root_sk_path(&self) -> PathBuf {
+        self.root.join("keys").join("root.key")
+    }
+    fn root_vk_path(&self) -> PathBuf {
+        self.root.join("keys").join("root.pub")
+    }
     fn sk_path(&self, id: u32) -> PathBuf {
         self.root.join("keys").join(format!("signing-{id}.key"))
-    }
-    fn vk_path(&self, id: u32) -> PathBuf {
-        self.root.join("keys").join(format!("signing-{id}.pub"))
     }
     fn sig_path(&self, digest: &str) -> PathBuf {
         self.root.join("sigs").join(format!("{digest}.pqmsig"))
@@ -112,10 +108,8 @@ impl Project {
     }
 
     fn load(&self) -> Result<Lockfile> {
-        let data =
-            fs::read_to_string(self.lock_path()).map_err(|e| format!("reading pqm.lock: {e}"))?;
-        let lock: Lockfile =
-            serde_json::from_str(&data).map_err(|e| format!("parsing pqm.lock: {e}"))?;
+        let data = fs::read_to_string(self.lock_path()).map_err(|e| format!("reading pqm.lock: {e}"))?;
+        let lock: Lockfile = serde_json::from_str(&data).map_err(|e| format!("parsing pqm.lock: {e}"))?;
         if lock.format != LOCKFILE_FORMAT {
             return Err(format!("unsupported lockfile format `{}`", lock.format));
         }
@@ -124,10 +118,7 @@ impl Project {
 
     fn save(&self, lock: &Lockfile) -> Result<()> {
         let json = serde_json::to_string_pretty(lock).map_err(|e| e.to_string())?;
-        // Write-then-rename so a crash never leaves a truncated lockfile.
-        let tmp = self.root.join("pqm.lock.tmp");
-        fs::write(&tmp, json + "\n").map_err(|e| format!("writing pqm.lock: {e}"))?;
-        fs::rename(&tmp, self.lock_path()).map_err(|e| format!("writing pqm.lock: {e}"))
+        write_atomic(&self.lock_path(), (json + "\n").as_bytes())
     }
 
     fn audit(&self, event: &str, fields: &[(&str, String)]) -> Result<()> {
@@ -143,48 +134,53 @@ impl Project {
         writeln!(f, "{line}").map_err(|e| format!("writing audit.log: {e}"))
     }
 
-    fn signing_key(&self, id: u32) -> Result<RotatingSigningKey> {
-        let sk = SigningKey::load(path_str(&self.sk_path(id))?)
-            .map_err(|e| format!("loading signing key {id}: {e}"))?;
-        Ok(RotatingSigningKey::from_signing_key(KeyId(id), sk))
+    fn root_vk(&self) -> Result<RootVerifyingKey> {
+        let bytes = fs::read(self.root_vk_path()).map_err(|e| format!("reading root.pub: {e}"))?;
+        RootVerifyingKey::from_bytes(&bytes).map_err(|e| e.to_string())
     }
 
-    /// Builds the verifier's view: every key whose public half is on disk,
-    /// minus the revoked ones.
-    fn registry(&self, lock: &Lockfile) -> Result<KeyRegistry> {
-        let mut reg = KeyRegistry::new();
-        for k in &lock.keys {
-            if k.status == KeyStatus::Revoked {
-                reg.revoke(KeyId(k.id));
-                continue;
-            }
-            let vk = VerifyingKey::load(path_str(&self.vk_path(k.id))?)
-                .map_err(|e| format!("loading verifying key {}: {e}", k.id))?;
-            if fingerprint(&vk) != k.fingerprint {
-                return Err(format!(
-                    "verifying key {} does not match its pinned fingerprint",
-                    k.id
-                ));
-            }
-            reg.register(KeyId(k.id), vk);
+    fn root_sk(&self) -> Result<RootKey> {
+        let bytes = zeroize::Zeroizing::new(
+            fs::read(self.root_sk_path())
+                .map_err(|e| format!("the root key is needed for this operation ({}): {e}", self.root_sk_path().display()))?,
+        );
+        RootKey::from_bytes(&bytes).map_err(|e| e.to_string())
+    }
+
+    fn keylog(&self) -> Result<KeyLog> {
+        let bytes = fs::read(self.keylog_path()).map_err(|e| format!("reading keylog: {e}"))?;
+        KeyLog::from_bytes(&bytes).map_err(|e| e.to_string())
+    }
+
+    /// Replays the key log against the root pinned in the lockfile.
+    fn trust(&self, lock: &Lockfile) -> Result<TrustState> {
+        let pinned = parse_fingerprint(&lock.root_fingerprint)?;
+        self.keylog()?
+            .verify(&self.root_vk()?, &pinned)
+            .map_err(|e| format!("key log rejected: {e}"))
+    }
+
+    /// Appends root-signed events to the key log.
+    fn log_events(&self, events: Vec<Event>) -> Result<()> {
+        let root = self.root_sk()?;
+        let mut log = self.keylog()?;
+        for event in events {
+            log.append(&root, event, now()).map_err(|e| e.to_string())?;
         }
-        Ok(reg)
+        write_atomic(&self.keylog_path(), &log.to_bytes())
     }
 
-    /// Creates a new signing key, stores both halves and returns its entry.
-    fn new_key(&self, id: u32) -> Result<KeyEntry> {
+    fn signing_key(&self, id: KeyId) -> Result<RotatingSigningKey> {
+        let sk = SigningKey::load(path_str(&self.sk_path(id.0))?)
+            .map_err(|e| format!("loading signing key {}: {e}", id.0))?;
+        Ok(RotatingSigningKey::from_signing_key(id, sk))
+    }
+
+    /// Creates an ML-DSA-87 operational key and stores its seed.
+    fn new_operational_key(&self, id: u32) -> Result<pqm::dsa::VerifyingKey> {
         let sk = SigningKey::generate();
-        let vk = sk.verifying_key();
-        sk.save(path_str(&self.sk_path(id))?)
-            .map_err(|e| e.to_string())?;
-        vk.save(path_str(&self.vk_path(id))?)
-            .map_err(|e| e.to_string())?;
-        Ok(KeyEntry {
-            id,
-            fingerprint: fingerprint(&vk),
-            status: KeyStatus::Active,
-            created_at: now(),
-        })
+        sk.save(path_str(&self.sk_path(id))?).map_err(|e| e.to_string())?;
+        Ok(sk.verifying_key())
     }
 }
 
@@ -201,21 +197,61 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+fn parse_fingerprint(s: &str) -> Result<[u8; 32]> {
+    let s = s.trim();
+    if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("`{s}` is not a 64-hex-digit fingerprint"));
+    }
+    let mut out = [0u8; 32];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).expect("validated hex");
+    }
+    Ok(out)
+}
+
 fn sha3_hex(data: &[u8]) -> String {
     hex(&Sha3_256::digest(data))
 }
 
-fn fingerprint(vk: &VerifyingKey) -> String {
-    sha3_hex(&vk.to_bytes())
-}
-
 fn path_str(p: &Path) -> Result<&str> {
-    p.to_str()
-        .ok_or_else(|| format!("non-UTF-8 path: {}", p.display()))
+    p.to_str().ok_or_else(|| format!("non-UTF-8 path: {}", p.display()))
 }
 
 fn short(digest: &str) -> &str {
     &digest[..16.min(digest.len())]
+}
+
+fn status_name(s: KeyStatus) -> &'static str {
+    match s {
+        KeyStatus::Active => "active",
+        KeyStatus::Retired => "retired",
+        KeyStatus::Revoked => "revoked",
+    }
+}
+
+/// Write-then-rename so a crash never leaves a truncated file.
+fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    fs::write(&tmp, data).map_err(|e| format!("writing {}: {e}", path.display()))?;
+    fs::rename(&tmp, path).map_err(|e| format!("writing {}: {e}", path.display()))
+}
+
+#[cfg(unix)]
+fn write_secret(path: &Path, data: &[u8]) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| format!("writing {}: {e}", path.display()))?;
+    f.write_all(data).map_err(|e| e.to_string())
+}
+
+#[cfg(not(unix))]
+fn write_secret(path: &Path, data: &[u8]) -> Result<()> {
+    fs::write(path, data).map_err(|e| format!("writing {}: {e}", path.display()))
 }
 
 fn package_statement(name: &str, digest: &str, size: u64) -> String {
@@ -256,10 +292,10 @@ fn take_flag(args: &mut Vec<String>, flag: &str) -> Result<Option<String>> {
     }
 }
 
-fn one_file(args: &[String], cmd: &str) -> Result<PathBuf> {
+fn one_file(args: &[String], usage: &str) -> Result<PathBuf> {
     match args {
         [f] => Ok(PathBuf::from(f)),
-        _ => Err(format!("usage: pqm {cmd} <file>")),
+        _ => Err(format!("usage: pqm {usage}")),
     }
 }
 
@@ -279,28 +315,21 @@ struct Verified {
     nonce: u64,
 }
 
-/// Verifies `data` against a signature packet. Every failure path returns a
-/// reason; nothing is reported as verified unless the signature, the key
-/// status and the content digest all check out.
-fn verify_bytes(
-    project: &Project,
-    lock: &Lockfile,
-    data: &[u8],
-    packet: &[u8],
-) -> Result<Verified> {
+/// Verifies `data` against a signature packet under a replayed trust state.
+/// Nothing is reported as verified unless the key is known and not revoked,
+/// the ML-DSA-87 signature is valid and the content digest matches.
+fn verify_bytes(state: &TrustState, data: &[u8], packet: &[u8]) -> Result<Verified> {
     if packet.len() < ID_OVERHEAD {
         return Err("signature file is truncated".into());
     }
     let key_id = u32::from_le_bytes(packet[..ID_OVERHEAD].try_into().expect("4 bytes"));
-    match lock.keys.iter().find(|k| k.id == key_id) {
-        None => return Err(format!("signed by unknown key {key_id}")),
-        Some(k) if k.status == KeyStatus::Revoked => {
-            return Err(format!("signed by revoked key {key_id}"))
-        }
+    match state.status(KeyId(key_id)) {
+        None => return Err(format!("signed by key {key_id}, which the key log never added")),
+        Some(KeyStatus::Revoked) => return Err(format!("signed by revoked key {key_id}")),
         Some(_) => {}
     }
-    let registry = project.registry(lock)?;
-    let (payload, nonce, _) = registry
+    let (payload, nonce, _) = state
+        .registry()
         .verify(packet, 0)
         .ok_or("ML-DSA-87 signature is invalid")?;
     let st = parse_statement(payload).ok_or("signed payload is not a PQM package statement")?;
@@ -312,13 +341,7 @@ fn verify_bytes(
             short(&digest)
         ));
     }
-    Ok(Verified {
-        name: st.name,
-        digest,
-        size: st.size,
-        key_id,
-        nonce,
-    })
+    Ok(Verified { name: st.name, digest, size: st.size, key_id, nonce })
 }
 
 // ── Commands ──────────────────────────────────────────────────────────────────
@@ -334,36 +357,53 @@ fn cmd_init() -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(root.join("keys"), fs::Permissions::from_mode(0o700))
-            .map_err(|e| e.to_string())?;
+        fs::set_permissions(root.join("keys"), fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
     }
     let project = Project { root };
-    let key = project.new_key(1)?;
-    println!("Generated ML-DSA-87 signing key 1");
-    println!("  fingerprint  {}", key.fingerprint);
+
+    println!("Generating SLH-DSA-SHAKE-256s root key (hash-based, FIPS 205)...");
+    let root_key = RootKey::generate();
+    let root_vk = root_key.verifying_key();
+    write_secret(&project.root_sk_path(), &root_key.to_bytes())?;
+    fs::write(project.root_vk_path(), root_vk.to_bytes()).map_err(|e| e.to_string())?;
+
+    let op_vk = project.new_operational_key(1)?;
+    let mut log = KeyLog::new();
+    log.append(&root_key, Event::Add(KeyId(1), op_vk), now()).map_err(|e| e.to_string())?;
+    write_atomic(&project.keylog_path(), &log.to_bytes())?;
+
+    let fingerprint = hex(&root_vk.fingerprint());
     let lock = Lockfile {
         format: LOCKFILE_FORMAT.into(),
         algorithms: Algorithms {
+            root: "SLH-DSA-SHAKE-256s (FIPS 205)".into(),
             signature: "ML-DSA-87 (FIPS 204)".into(),
             digest: "SHA3-256 (FIPS 202)".into(),
             key_establishment: "ML-KEM-1024 (FIPS 203), optionally hybrid with X25519".into(),
         },
-        active_key: 1,
+        root_fingerprint: fingerprint.clone(),
         next_nonce: 1,
-        keys: vec![key],
         packages: vec![],
     };
     project.save(&lock)?;
-    project.audit("init", &[("key", "1".into())])?;
-    println!("Initialised .pqm/ (lockfile, keys, signature store, content-addressed store)");
+    project.audit("init", &[("root", fingerprint.clone()), ("key", "1".into())])?;
+    println!("Initialised .pqm/ with ML-DSA-87 signing key 1, added to the root-signed key log.");
+    println!();
+    println!("Root fingerprint (publish this; installers pin it):");
+    println!("  {fingerprint}");
+    println!();
+    println!("Keep .pqm/keys/root.key offline: it is only needed for rotate-key.");
     Ok(())
 }
 
 fn cmd_publish(mut args: Vec<String>) -> Result<()> {
     let name = take_flag(&mut args, "--name")?;
-    let file = one_file(&args, "publish [--name <name>]")?;
+    let file = one_file(&args, "publish <file> [--name <name>]")?;
     let project = Project::open()?;
     let mut lock = project.load()?;
+    let state = project.trust(&lock)?;
+    let key_id = state.active_key().ok_or("no active signing key: run `pqm rotate-key`")?;
+
     let data = fs::read(&file).map_err(|e| format!("reading {}: {e}", file.display()))?;
     let name = name.unwrap_or_else(|| {
         file.file_name()
@@ -376,7 +416,7 @@ fn cmd_publish(mut args: Vec<String>) -> Result<()> {
     let digest = sha3_hex(&data);
     let size = data.len() as u64;
     let nonce = lock.next_nonce;
-    let key = project.signing_key(lock.active_key)?;
+    let key = project.signing_key(key_id)?;
     let packet = key.sign(package_statement(&name, &digest, size).as_bytes(), nonce);
 
     let sig_out = default_sig_path(&file);
@@ -384,77 +424,86 @@ fn cmd_publish(mut args: Vec<String>) -> Result<()> {
     fs::write(project.sig_path(&digest), &packet).map_err(|e| e.to_string())?;
 
     lock.next_nonce += 1;
-    lock.packages
-        .retain(|p| !(p.name == name && p.sha3_256 == digest));
+    lock.packages.retain(|p| !(p.name == name && p.sha3_256 == digest));
     lock.packages.push(PackageEntry {
         name: name.clone(),
         sha3_256: digest.clone(),
         size,
-        key_id: lock.active_key,
+        key_id: key_id.0,
         nonce,
         signed_at: now(),
         installed: false,
     });
-    let key_id = lock.active_key;
     project.save(&lock)?;
     project.audit(
         "publish",
-        &[
-            ("name", name.clone()),
-            ("sha3", digest.clone()),
-            ("key", key_id.to_string()),
-            ("nonce", nonce.to_string()),
-        ],
+        &[("name", name.clone()), ("sha3", digest.clone()), ("key", key_id.0.to_string()), ("nonce", nonce.to_string())],
     )?;
 
     println!("Signed {name}");
     println!("  sha3-256   {digest}");
-    println!("  key        {key_id} (ML-DSA-87)");
+    println!("  key        {} (ML-DSA-87)", key_id.0);
     println!("  nonce      {nonce}");
-    println!(
-        "  signature  {} ({} bytes)",
-        sig_out.display(),
-        packet.len()
-    );
+    println!("  signature  {} ({} bytes)", sig_out.display(), packet.len());
     Ok(())
 }
 
-fn read_signed(args: &mut Vec<String>, cmd: &str) -> Result<(PathBuf, Vec<u8>, Vec<u8>)> {
+fn read_signed(args: &mut Vec<String>, usage: &str) -> Result<(PathBuf, Vec<u8>, Vec<u8>)> {
     let sig = take_flag(args, "--sig")?;
-    let file = one_file(args, &format!("{cmd} [--sig <file.pqmsig>]"))?;
-    let sig = sig
-        .map(PathBuf::from)
-        .unwrap_or_else(|| default_sig_path(&file));
+    let file = one_file(args, usage)?;
+    let sig = sig.map(PathBuf::from).unwrap_or_else(|| default_sig_path(&file));
     let data = fs::read(&file).map_err(|e| format!("reading {}: {e}", file.display()))?;
     let packet = fs::read(&sig).map_err(|e| format!("reading {}: {e}", sig.display()))?;
     Ok((file, data, packet))
 }
 
+/// Loads an exported trust bundle and verifies it against a pinned root.
+fn bundle_trust(bundle: &Path, pinned: &str) -> Result<TrustState> {
+    let bytes = fs::read(bundle).map_err(|e| format!("reading {}: {e}", bundle.display()))?;
+    let body = bytes
+        .strip_prefix(&BUNDLE_MAGIC[..])
+        .filter(|b| b.len() >= ROOT_VK_BYTES)
+        .ok_or("not a PQM trust bundle")?;
+    let (vk, log) = body.split_at(ROOT_VK_BYTES);
+    let root = RootVerifyingKey::from_bytes(vk).map_err(|e| e.to_string())?;
+    let log = KeyLog::from_bytes(log).map_err(|e| e.to_string())?;
+    log.verify(&root, &parse_fingerprint(pinned)?)
+        .map_err(|e| format!("trust bundle rejected: {e}"))
+}
+
 fn cmd_verify(mut args: Vec<String>) -> Result<()> {
-    let (file, data, packet) = read_signed(&mut args, "verify")?;
-    let project = Project::open()?;
-    let lock = project.load()?;
-    let v = verify_bytes(&project, &lock, &data, &packet)
+    let bundle = take_flag(&mut args, "--trust")?;
+    let pinned = take_flag(&mut args, "--root")?;
+    let (file, data, packet) =
+        read_signed(&mut args, "verify <file> [--sig <file.pqmsig>] [--trust <bundle> --root <fingerprint>]")?;
+    let state = match (bundle, pinned) {
+        (Some(b), Some(r)) => bundle_trust(Path::new(&b), &r)?,
+        (None, None) => {
+            let project = Project::open()?;
+            project.trust(&project.load()?)?
+        }
+        _ => return Err("--trust and --root must be given together".into()),
+    };
+    let v = verify_bytes(&state, &data, &packet)
         .map_err(|e| format!("verification FAILED for {}: {e}", file.display()))?;
     println!("Verified {}", v.name);
     println!("  sha3-256   {}", v.digest);
     println!("  size       {} bytes", v.size);
-    println!("  key        {} (ML-DSA-87)", v.key_id);
+    println!("  key        {} (ML-DSA-87, {})", v.key_id, status_name(state.status(KeyId(v.key_id)).expect("checked")));
     println!("  nonce      {}", v.nonce);
+    println!("  key log    {} entries, head {}", state.entries().len(), short(&hex(&state.head())));
     Ok(())
 }
 
 fn cmd_install(mut args: Vec<String>) -> Result<()> {
-    let (file, data, packet) = read_signed(&mut args, "install")?;
+    let (file, data, packet) = read_signed(&mut args, "install <file> [--sig <file.pqmsig>]")?;
     let project = Project::open()?;
     let mut lock = project.load()?;
-    let v = match verify_bytes(&project, &lock, &data, &packet) {
+    let state = project.trust(&lock)?;
+    let v = match verify_bytes(&state, &data, &packet) {
         Ok(v) => v,
         Err(e) => {
-            project.audit(
-                "install-rejected",
-                &[("file", file.display().to_string()), ("reason", e.clone())],
-            )?;
+            project.audit("install-rejected", &[("file", file.display().to_string()), ("reason", e.clone())])?;
             return Err(format!("refusing to install {}: {e}", file.display()));
         }
     };
@@ -463,11 +512,7 @@ fn cmd_install(mut args: Vec<String>) -> Result<()> {
         fs::write(&cas, &data).map_err(|e| format!("writing {}: {e}", cas.display()))?;
     }
     fs::write(project.sig_path(&v.digest), &packet).map_err(|e| e.to_string())?;
-    match lock
-        .packages
-        .iter_mut()
-        .find(|p| p.sha3_256 == v.digest && p.name == v.name)
-    {
+    match lock.packages.iter_mut().find(|p| p.sha3_256 == v.digest && p.name == v.name) {
         Some(p) => p.installed = true,
         None => lock.packages.push(PackageEntry {
             name: v.name.clone(),
@@ -482,19 +527,10 @@ fn cmd_install(mut args: Vec<String>) -> Result<()> {
     project.save(&lock)?;
     project.audit(
         "install",
-        &[
-            ("name", v.name.clone()),
-            ("sha3", v.digest.clone()),
-            ("key", v.key_id.to_string()),
-            ("nonce", v.nonce.to_string()),
-        ],
+        &[("name", v.name.clone()), ("sha3", v.digest.clone()), ("key", v.key_id.to_string()), ("nonce", v.nonce.to_string())],
     )?;
     println!("Installed {} -> {}", v.name, cas.display());
-    println!(
-        "  signature verified with key {} (ML-DSA-87), sha3-256 {}",
-        v.key_id,
-        short(&v.digest)
-    );
+    println!("  signature verified with key {} (ML-DSA-87), sha3-256 {}", v.key_id, short(&v.digest));
     Ok(())
 }
 
@@ -504,63 +540,106 @@ fn cmd_rotate_key(mut args: Vec<String>) -> Result<()> {
         return Err("usage: pqm rotate-key [--revoke <key-id>]".into());
     }
     let project = Project::open()?;
-    let mut lock = project.load()?;
+    let lock = project.load()?;
+    let state = project.trust(&lock)?;
 
     if let Some(id) = revoke {
         let id: u32 = id.parse().map_err(|_| format!("invalid key id `{id}`"))?;
-        if id == lock.active_key {
-            return Err(format!(
-                "key {id} is the active key: run `pqm rotate-key` first, then revoke it"
-            ));
+        if state.active_key() == Some(KeyId(id)) {
+            return Err(format!("key {id} is the active key: run `pqm rotate-key` first, then revoke it"));
         }
-        let entry = lock
-            .keys
-            .iter_mut()
-            .find(|k| k.id == id)
-            .ok_or(format!("no key {id}"))?;
-        entry.status = KeyStatus::Revoked;
+        println!("Signing revocation of key {id} with the SLH-DSA root...");
+        project.log_events(vec![Event::Revoke(KeyId(id))])?;
         let affected = lock.packages.iter().filter(|p| p.key_id == id).count();
-        project.save(&lock)?;
         project.audit("revoke", &[("key", id.to_string())])?;
         println!("Revoked key {id}. {affected} package(s) signed with it will no longer verify; re-publish them.");
+        println!("Run `pqm export-trust` and redistribute the bundle so installers see the revocation.");
         return Ok(());
     }
 
-    let new_id = lock.keys.iter().map(|k| k.id).max().unwrap_or(0) + 1;
-    let old_id = lock.active_key;
-    let key = project.new_key(new_id)?;
-    if let Some(old) = lock.keys.iter_mut().find(|k| k.id == old_id) {
-        old.status = KeyStatus::Retired;
+    let new_id = state.keys().map(|(id, _)| id.0).max().unwrap_or(0) + 1;
+    let old = state.active_key();
+    let vk = project.new_operational_key(new_id)?;
+    let mut events = vec![Event::Add(KeyId(new_id), vk)];
+    if let Some(old) = old {
+        events.push(Event::Retire(old));
     }
-    println!("Rotated signing key {old_id} -> {new_id}");
-    println!("  new fingerprint  {}", key.fingerprint);
-    println!("  key {old_id} is retired: its existing signatures still verify until you revoke it");
-    lock.keys.push(key);
-    lock.active_key = new_id;
-    project.save(&lock)?;
-    project.audit(
-        "rotate",
-        &[("from", old_id.to_string()), ("to", new_id.to_string())],
-    )?;
+    println!("Signing key rotation with the SLH-DSA root...");
+    project.log_events(events)?;
+    project.audit("rotate", &[("to", new_id.to_string())])?;
+    match old {
+        Some(old) => {
+            println!("Rotated signing key {} -> {new_id}", old.0);
+            println!("  key {} is retired: its existing signatures still verify until you revoke it", old.0);
+        }
+        None => println!("Added signing key {new_id}"),
+    }
     Ok(())
 }
 
 fn cmd_keys() -> Result<()> {
     let project = Project::open()?;
-    let lock = project.load()?;
-    println!(
-        "{:<4} {:<8} {:<64}",
-        "ID", "STATUS", "FINGERPRINT (SHA3-256 of ML-DSA-87 public key)"
-    );
-    for k in &lock.keys {
-        let status = match k.status {
-            KeyStatus::Active => "active",
-            KeyStatus::Retired => "retired",
-            KeyStatus::Revoked => "revoked",
-        };
-        println!("{:<4} {:<8} {}", k.id, status, k.fingerprint);
+    let state = project.trust(&project.load()?)?;
+    println!("{:<4} {:<8} FINGERPRINT (SHA3-256 of ML-DSA-87 public key)", "ID", "STATUS");
+    for (id, status) in state.keys() {
+        let vk = state.verifying_key(id).expect("listed");
+        println!("{:<4} {:<8} {}", id.0, status_name(status), sha3_hex(&vk.to_bytes()));
     }
     Ok(())
+}
+
+fn cmd_log() -> Result<()> {
+    let project = Project::open()?;
+    let lock = project.load()?;
+    let state = project.trust(&lock)?;
+    println!("Key log: {} entries, every one signed by root {}", state.entries().len(), short(&lock.root_fingerprint));
+    println!();
+    println!("{:<4} {:<11} {:<8} {:<17} PREV", "SEQ", "TIME", "EVENT", "HASH");
+    for e in state.entries() {
+        let (kind, id) = match &e.event {
+            Event::Add(id, _) => ("add", id),
+            Event::Retire(id) => ("retire", id),
+            Event::Revoke(id) => ("revoke", id),
+        };
+        println!(
+            "{:<4} {:<11} {:<8} {:<17} {}",
+            e.seq,
+            e.timestamp,
+            format!("{kind} {}", id.0),
+            short(&hex(&e.hash)),
+            short(&hex(&e.prev))
+        );
+    }
+    println!();
+    println!("Head: {}", hex(&state.head()));
+    Ok(())
+}
+
+fn cmd_export_trust(args: Vec<String>) -> Result<()> {
+    let out = one_file(&args, "export-trust <out.pqmtrust>")?;
+    let project = Project::open()?;
+    let lock = project.load()?;
+    let state = project.trust(&lock)?;
+    let mut bundle = Vec::from(&BUNDLE_MAGIC[..]);
+    bundle.extend_from_slice(&project.root_vk()?.to_bytes());
+    bundle.extend_from_slice(&project.keylog()?.to_bytes());
+    fs::write(&out, &bundle).map_err(|e| format!("writing {}: {e}", out.display()))?;
+    println!(
+        "Wrote trust bundle {} ({} bytes, {} key log entries)",
+        out.display(),
+        bundle.len(),
+        state.entries().len()
+    );
+    println!("Installers verify with:");
+    println!("  pqm verify <file> --trust {} --root {}", out.display(), lock.root_fingerprint);
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct KeyReport {
+    id: u32,
+    status: &'static str,
+    fingerprint: String,
 }
 
 #[derive(Serialize)]
@@ -578,7 +657,10 @@ struct Report<'a> {
     generated_at: u64,
     pqm_version: &'static str,
     algorithms: &'a Algorithms,
-    keys: &'a [KeyEntry],
+    root_fingerprint: &'a str,
+    key_log_entries: usize,
+    key_log_head: String,
+    keys: Vec<KeyReport>,
     packages: Vec<PackageCheck<'a>>,
     summary: Summary,
 }
@@ -590,7 +672,7 @@ struct Summary {
     failed: usize,
 }
 
-/// Re-verifies every package in the lockfile now, against current key status.
+/// Re-verifies the key log and every package in the lockfile, now.
 fn cmd_compliance_report(mut args: Vec<String>) -> Result<()> {
     let format = take_flag(&mut args, "--format")?.unwrap_or_else(|| "text".into());
     if !args.is_empty() || !matches!(format.as_str(), "text" | "json") {
@@ -598,38 +680,33 @@ fn cmd_compliance_report(mut args: Vec<String>) -> Result<()> {
     }
     let project = Project::open()?;
     let lock = project.load()?;
+    let state = project.trust(&lock)?;
 
     let mut checks = Vec::new();
     for p in &lock.packages {
         let sig = fs::read(project.sig_path(&p.sha3_256));
-        let cas = fs::read(project.cas_path(&p.sha3_256));
         let (status, detail) = match (sig, p.installed) {
             (Err(_), _) => ("failed", "signature missing from .pqm/sigs".to_string()),
-            (Ok(packet), true) => match cas {
-                Err(_) => (
-                    "failed",
-                    "installed content missing from .pqm/cas".to_string(),
-                ),
-                Ok(data) => match verify_bytes(&project, &lock, &data, &packet) {
-                    Ok(_) => (
-                        "verified",
-                        "signature and installed content verified".to_string(),
-                    ),
+            (Ok(packet), true) => match fs::read(project.cas_path(&p.sha3_256)) {
+                Err(_) => ("failed", "installed content missing from .pqm/cas".to_string()),
+                Ok(data) => match verify_bytes(&state, &data, &packet) {
+                    Ok(_) => ("verified", "signature and installed content verified".to_string()),
                     Err(e) => ("failed", e),
                 },
             },
             (Ok(packet), false) => {
-                // Not installed: check the signature over the recorded statement.
-                let registry = project.registry(&lock)?;
-                match registry
+                let key_id = packet.get(..ID_OVERHEAD).map(|b| u32::from_le_bytes(b.try_into().expect("4 bytes")));
+                match state
+                    .registry()
                     .verify(&packet, 0)
                     .and_then(|(payload, _, _)| parse_statement(payload))
                 {
-                    Some(st) if st.digest == p.sha3_256 => {
-                        ("verified", "signature verified (not installed)".to_string())
-                    }
+                    Some(st) if st.digest == p.sha3_256 => ("verified", "signature verified (not installed)".to_string()),
                     Some(_) => ("failed", "signature covers a different digest".to_string()),
-                    None => ("failed", "signature invalid or key revoked".to_string()),
+                    None if key_id.and_then(|id| state.status(KeyId(id))) == Some(KeyStatus::Revoked) => {
+                        ("failed", format!("signed by revoked key {}", key_id.unwrap_or(0)))
+                    }
+                    None => ("failed", "signature invalid".to_string()),
                 }
             }
         };
@@ -647,51 +724,42 @@ fn cmd_compliance_report(mut args: Vec<String>) -> Result<()> {
         generated_at: now(),
         pqm_version: pqm::VERSION,
         algorithms: &lock.algorithms,
-        keys: &lock.keys,
-        summary: Summary {
-            total: checks.len(),
-            verified,
-            failed: checks.len() - verified,
-        },
+        root_fingerprint: &lock.root_fingerprint,
+        key_log_entries: state.entries().len(),
+        key_log_head: hex(&state.head()),
+        keys: state
+            .keys()
+            .map(|(id, s)| KeyReport {
+                id: id.0,
+                status: status_name(s),
+                fingerprint: sha3_hex(&state.verifying_key(id).expect("listed").to_bytes()),
+            })
+            .collect(),
+        summary: Summary { total: checks.len(), verified, failed: checks.len() - verified },
         packages: checks,
     };
 
     if format == "json" {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-        );
+        println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
     } else {
         println!("PQM compliance report (pqm {})", report.pqm_version);
         println!();
         println!("Algorithms");
-        println!("  signature          {}", report.algorithms.signature);
+        println!("  root of trust      {}", report.algorithms.root);
+        println!("  package signature  {}", report.algorithms.signature);
         println!("  digest             {}", report.algorithms.digest);
-        println!(
-            "  key establishment  {}",
-            report.algorithms.key_establishment
-        );
+        println!("  key establishment  {}", report.algorithms.key_establishment);
+        println!();
+        println!("Root {} — key log verified: {} entries, head {}", short(report.root_fingerprint), report.key_log_entries, short(&report.key_log_head));
         println!();
         println!("Keys");
-        for k in report.keys {
-            let s = match k.status {
-                KeyStatus::Active => "active",
-                KeyStatus::Retired => "retired",
-                KeyStatus::Revoked => "revoked",
-            };
-            println!("  {:<3} {:<8} {}", k.id, s, short(&k.fingerprint));
+        for k in &report.keys {
+            println!("  {:<3} {:<8} {}", k.id, k.status, short(&k.fingerprint));
         }
         println!();
         println!("Packages (re-verified now)");
         for c in &report.packages {
-            println!(
-                "  [{}] {} sha3:{} key {} - {}",
-                c.status,
-                c.name,
-                short(c.sha3_256),
-                c.key_id,
-                c.detail
-            );
+            println!("  [{}] {} sha3:{} key {} - {}", c.status, c.name, short(c.sha3_256), c.key_id, c.detail);
         }
         println!();
         println!(
@@ -700,10 +768,7 @@ fn cmd_compliance_report(mut args: Vec<String>) -> Result<()> {
         );
     }
     if report.summary.failed > 0 {
-        return Err(format!(
-            "{} package(s) failed verification",
-            report.summary.failed
-        ));
+        return Err(format!("{} package(s) failed verification", report.summary.failed));
     }
     Ok(())
 }
@@ -713,48 +778,28 @@ fn cmd_hybrid() -> Result<()> {
     use pqm::hybrid::{x25519_public_key, HybridDecapsulator, HybridEncapsulator};
     use pqm::kem::KemKeyPair;
 
-    let random32 = || -> Result<[u8; 32]> {
-        let mut b = [0u8; 32];
-        getrandom::fill(&mut b).map_err(|e| format!("OS RNG: {e}"))?;
+    let random32 = || -> Result<zeroize::Zeroizing<[u8; 32]>> {
+        let mut b = zeroize::Zeroizing::new([0u8; 32]);
+        getrandom::fill(&mut *b).map_err(|e| format!("OS RNG: {e}"))?;
         Ok(b)
     };
-    let registry_x = zeroize::Zeroizing::new(random32()?);
-    let installer_x = zeroize::Zeroizing::new(random32()?);
+    let registry_x = random32()?;
+    let installer_x = random32()?;
     let installer_kem = KemKeyPair::generate();
 
-    let enc = HybridEncapsulator::new(
-        *registry_x,
-        x25519_public_key(*installer_x),
-        installer_kem.ek_bytes(),
-    );
+    let enc = HybridEncapsulator::new(*registry_x, x25519_public_key(*installer_x), installer_kem.ek_bytes());
     let (ct, registry_key) = enc.encapsulate().map_err(|e| e.to_string())?;
 
     let dk_seed = installer_kem.dk_seed_bytes().map_err(|e| e.to_string())?;
-    let dec = HybridDecapsulator::new(
-        *installer_x,
-        x25519_public_key(*registry_x),
-        dk_seed.to_vec(),
-    );
+    let dec = HybridDecapsulator::new(*installer_x, x25519_public_key(*registry_x), dk_seed.to_vec());
     let installer_key = dec.decapsulate(&ct).map_err(|e| e.to_string())?;
 
     println!("Hybrid key establishment: X25519 + ML-KEM-1024 (fresh keys)");
-    println!(
-        "  ML-KEM-1024 encapsulation key  {} bytes",
-        installer_kem.ek_bytes().len()
-    );
+    println!("  ML-KEM-1024 encapsulation key  {} bytes", installer_kem.ek_bytes().len());
     println!("  ML-KEM-1024 ciphertext         {} bytes", ct.len());
-    println!(
-        "  session key                    {} bytes",
-        registry_key.len()
-    );
-    println!(
-        "  registry key fingerprint       {}",
-        short(&sha3_hex(&*registry_key))
-    );
-    println!(
-        "  installer key fingerprint      {}",
-        short(&sha3_hex(&*installer_key))
-    );
+    println!("  session key                    {} bytes", registry_key.len());
+    println!("  registry key fingerprint       {}", short(&sha3_hex(&*registry_key)));
+    println!("  installer key fingerprint      {}", short(&sha3_hex(&*installer_key)));
     if *registry_key != *installer_key {
         return Err("session keys differ".into());
     }
@@ -764,19 +809,27 @@ fn cmd_hybrid() -> Result<()> {
 
 fn print_help() {
     println!(
-        "pqm {} - post-quantum package signing (ML-DSA-87, ML-KEM-1024)
+        "pqm {} - post-quantum package signing (SLH-DSA root, ML-DSA-87 keys, ML-KEM-1024)
 
 USAGE:
     pqm <command> [args]
 
-COMMANDS:
-    init                                   Create .pqm/ and an ML-DSA-87 signing key
+PUBLISHER:
+    init                                   Create .pqm/, an SLH-DSA root and an ML-DSA-87 key
     publish <file> [--name <name>]         Sign a package; writes <file>.pqmsig
-    verify <file> [--sig <file.pqmsig>]    Verify a package against its signature
-    install <file> [--sig <file.pqmsig>]   Verify, then store in .pqm/cas/
-    rotate-key [--revoke <id>]             Start a new signing key, or revoke an old one
-    keys                                   List signing keys and their status
-    compliance-report [--format json]      Re-verify every package and report
+    rotate-key [--revoke <id>]             Root-sign a new key, or revoke an old one
+    export-trust <out.pqmtrust>            Write root public key + key log for installers
+    keys                                   List keys and their status (from the key log)
+    log                                    Show the root-signed, hash-chained key history
+    compliance-report [--format json]      Re-verify the key log and every package
+
+INSTALLER:
+    verify <file> [--sig S]                Verify inside a project
+    verify <file> --trust <bundle> --root <fingerprint>
+                                           Verify anywhere, pinning only the root
+    install <file> [--sig S]               Verify, then store in .pqm/cas/
+
+OTHER:
     hybrid                                 Run an X25519 + ML-KEM-1024 key exchange
     help                                   Show this message
 
@@ -798,7 +851,9 @@ fn main() -> ExitCode {
         "verify" => cmd_verify(args),
         "install" => cmd_install(args),
         "rotate-key" => cmd_rotate_key(args),
+        "export-trust" => cmd_export_trust(args),
         "keys" => cmd_keys(),
+        "log" => cmd_log(),
         "compliance-report" => cmd_compliance_report(args),
         "hybrid" => cmd_hybrid(),
         "help" | "-h" | "--help" => {

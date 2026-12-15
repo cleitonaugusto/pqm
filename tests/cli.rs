@@ -151,6 +151,73 @@ fn rotation_keeps_old_signatures_until_revoked() {
     sb.ok(&["publish", "pkg.tgz", "--name", "pkg@1.0.0"]);
     let out = sb.ok(&["verify", "pkg.tgz"]);
     assert!(out.contains("key        2"), "{out}");
+
+    // Every event is in the root-signed log: add 1, add 2, retire 1, revoke 1.
+    let log = sb.ok(&["log"]);
+    for ev in ["add 1", "add 2", "retire 1", "revoke 1"] {
+        assert!(log.contains(ev), "missing `{ev}` in:\n{log}");
+    }
+}
+
+/// The root fingerprint printed by `pqm init`.
+fn root_fingerprint(sb: &Sandbox) -> String {
+    let lock: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(sb.path(".pqm/pqm.lock")).unwrap()).unwrap();
+    lock["root_fingerprint"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn installer_verifies_with_only_bundle_and_root_fingerprint() {
+    let publisher = Sandbox::new("pub");
+    init_and_publish(&publisher);
+    let root = root_fingerprint(&publisher);
+    let bundle = publisher.path("trust.pqmtrust");
+    publisher.ok(&["export-trust", bundle.to_str().unwrap()]);
+
+    // The installer has no .pqm/ at all: just the files and the pinned root.
+    let installer = Sandbox::new("inst");
+    fs::copy(publisher.path("pkg.tgz"), installer.path("pkg.tgz")).unwrap();
+    fs::copy(publisher.path("pkg.tgz.pqmsig"), installer.path("pkg.tgz.pqmsig")).unwrap();
+    fs::copy(&bundle, installer.path("trust.pqmtrust")).unwrap();
+    let out = installer.ok(&["verify", "pkg.tgz", "--trust", "trust.pqmtrust", "--root", &root]);
+    assert!(out.contains("Verified pkg@1.0.0"), "{out}");
+
+    // Pinning a different root rejects the bundle.
+    let wrong = "00".repeat(32);
+    let err = installer.fails(&["verify", "pkg.tgz", "--trust", "trust.pqmtrust", "--root", &wrong]);
+    assert!(err.contains("pinned fingerprint"), "{err}");
+
+    // A revocation reaches the installer through a fresh bundle.
+    publisher.ok(&["rotate-key"]);
+    publisher.ok(&["rotate-key", "--revoke", "1"]);
+    publisher.ok(&["export-trust", bundle.to_str().unwrap()]);
+    fs::copy(&bundle, installer.path("trust.pqmtrust")).unwrap();
+    let err = installer.fails(&["verify", "pkg.tgz", "--trust", "trust.pqmtrust", "--root", &root]);
+    assert!(err.contains("revoked key 1"), "{err}");
+}
+
+#[test]
+fn forged_or_tampered_key_log_is_rejected() {
+    let sb = Sandbox::new("forge");
+    init_and_publish(&sb);
+    let root = root_fingerprint(&sb);
+    sb.ok(&["export-trust", "trust.pqmtrust"]);
+
+    // Flip one byte inside the first log entry (its key id): the root signature breaks.
+    let mut bundle = fs::read(sb.path("trust.pqmtrust")).unwrap();
+    let key_id_byte = 8 + 64 + 8 + 4 + b"pqm-keylog-v1".len() + 8 + 32 + 8 + 1;
+    bundle[key_id_byte] ^= 1;
+    fs::write(sb.path("forged.pqmtrust"), &bundle).unwrap();
+    let err = sb.fails(&["verify", "pkg.tgz", "--trust", "forged.pqmtrust", "--root", &root]);
+    assert!(err.contains("invalid root signature"), "{err}");
+
+    // An attacker who replaces the project's root.pub with their own key is caught
+    // by the fingerprint pinned in pqm.lock.
+    let attacker = Sandbox::new("forge-attacker");
+    attacker.ok(&["init"]);
+    fs::copy(attacker.path(".pqm/keys/root.pub"), sb.path(".pqm/keys/root.pub")).unwrap();
+    let err = sb.fails(&["verify", "pkg.tgz"]);
+    assert!(err.contains("pinned fingerprint"), "{err}");
 }
 
 #[test]
@@ -191,6 +258,7 @@ fn secret_keys_are_owner_only() {
     sb.ok(&["init"]);
     let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&sb.path(".pqm/keys/signing-1.key")), 0o600);
+    assert_eq!(mode(&sb.path(".pqm/keys/root.key")), 0o600);
     assert_eq!(mode(&sb.path(".pqm/keys")), 0o700);
 }
 
