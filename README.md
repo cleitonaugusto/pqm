@@ -1,5 +1,6 @@
 # PQM — Post-Quantum Manager
 
+[![CI](https://github.com/cleitonaugusto/pqm/actions/workflows/ci.yml/badge.svg)](https://github.com/cleitonaugusto/pqm/actions/workflows/ci.yml)
 ![MSRV 1.87](https://img.shields.io/badge/MSRV-1.87-blue)
 ![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
 ![no_std](https://img.shields.io/badge/no__std-alloc-green)
