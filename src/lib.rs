@@ -10,6 +10,7 @@
 //! | Algorithm | Standard | Purpose | Module |
 //! |---|---|---|---|
 //! | SLH-DSA-SHAKE-256s | FIPS 205 | Hash-based root signing the key log | `trust` |
+//! | ML-DSA-87 witness cosignatures | FIPS 204 | Fresh, independently cosigned key log heads | `witness` |
 //! | ML-DSA-87 | FIPS 204 | Package signing (non-repudiation) | [`dsa`] |
 //! | ML-KEM-1024 | FIPS 203 | Session key establishment | [`kem`] |
 //! | X25519 + ML-KEM-1024 | hybrid combiner | Defense in depth during PQ transition | [`hybrid`] |
@@ -29,7 +30,7 @@
 //! |---|---|---|
 //! | `std` | yes | OS CSPRNG, key files on disk (secret files written `0600`) |
 //! | `hybrid` | yes | [`hybrid::HybridEncapsulator`] / [`hybrid::HybridDecapsulator`] |
-//! | `trust` | yes | `trust`: SLH-DSA root and hash-chained key log |
+//! | `trust` | yes | `trust`: SLH-DSA root and hash-chained key log; `witness`: cosigned heads |
 //! | `cli` | yes | the `pqm` binary |
 //!
 //! With `--no-default-features` the crate is `no_std + alloc`: bring your own
@@ -122,6 +123,8 @@ pub mod rotation;
 pub mod signer;
 #[cfg(feature = "trust")]
 pub mod trust;
+#[cfg(feature = "trust")]
+pub mod witness;
 
 /// Convenience re-exports for the most common types.
 pub mod prelude {

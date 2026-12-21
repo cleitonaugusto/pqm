@@ -48,6 +48,7 @@ As of December 2026, from each project's public documentation:
 | Signed key rotation and revocation | ✓ root-signed key log | via certificates and transparency log (classical) | ✗ | partial (classical) |
 | Root of trust independent of lattices | ✓ SLH-DSA (hash-based) | ✗ | ✗ | ✗ |
 | Verify with only a pinned fingerprint, offline | ✓ | needs online roots / TUF | ✓ single key | ✓ single key |
+| Protection against replayed (frozen) trust data | ✓ post-quantum witness cosignatures | ✓ TUF timestamps (classical) | ✗ | ✗ |
 | Classical co-signature (Ed25519) | planned | ✓ (classical only today) | ✓ | ✓ (classical only) |
 | Secret keys encrypted at rest | ✗ (file permissions) | keyless / KMS | ✓ Argon2id + XChaCha20 | ✓ |
 | `no_std` library | ✓ | ✗ | not documented | ✗ |
@@ -141,8 +142,37 @@ error: verification FAILED for app.tgz: signed by revoked key 1
 | `pqm keys` / `pqm log` | Key status / the full hash-chained history |
 | `pqm compliance-report [--format json]` | Re-verifies the key log and every package; non-zero exit on failure |
 | `pqm hybrid` | Runs a live X25519 + ML-KEM-1024 key exchange |
+| `pqm witness keygen <dir>` | Creates an ML-DSA-87 witness key and prints its fingerprint |
+| `pqm witness cosign --key K --trust B --root FP --out C` | Checks the log extends the last one this witness saw, then cosigns its head |
 
 Every failed check exits non-zero, so the commands can gate CI.
+
+## Witnesses
+
+A replayed old bundle is still validly signed, so on its own it can hide a revocation
+(a *freeze attack*). Witnesses fix that. A witness is someone independent of the
+publisher (another team, a partner, a CI job you don't control) with an ML-DSA-87 key.
+On a schedule, it fetches the bundle, replays the log, refuses to sign if the log
+doesn't extend the one it saw last time, and cosigns the current head with a timestamp.
+
+```console
+# Each witness, once
+$ pqm witness keygen ./witness
+  fingerprint 3f9c…
+
+# Each witness, on a schedule (say, hourly)
+$ pqm witness cosign --key witness/witness.key --trust trust.pqmtrust \
+      --root fc28082f…5d62c2 --out trust.pqmcosig
+
+# Installer: two pinned witnesses, cosignatures at most a day old
+$ pqm verify app.tgz --trust trust.pqmtrust --root fc28082f…5d62c2 \
+      --cosigs trust.pqmcosig --witness 3f9c… --witness 81ab… --max-age 1d
+  witnesses  2 cosigned this head (quorum 2)
+```
+
+An old bundle can't collect fresh cosignatures, old cosignatures don't match a new
+head, and an honest witness won't cosign a second history under the same root. The
+cosignatures are ML-DSA-87 too, so this layer stays post-quantum.
 
 ## Performance
 
@@ -223,10 +253,10 @@ Supply a hardware RNG through the `*_from_rng` / `*_with_rng` functions.
 ## Testing
 
 ```console
-$ cargo test                                # 52 unit, 11 end-to-end CLI, 7 doctests
+$ cargo test                                # 58 unit, 13 end-to-end CLI, 8 doctests
 $ cargo test --lib --no-default-features    # no_std + alloc
 $ cargo clippy --all-targets -- -D warnings
-$ cargo +nightly fuzz run keylog            # also: signed_packet, channel
+$ cargo +nightly fuzz run keylog            # also: signed_packet, channel, cosig_file
 ```
 
 The end-to-end suite (`tests/cli.rs`) runs the real binary against tampered content,
@@ -244,9 +274,10 @@ channel packets. CI runs each one on every push.
 PQM has **not** been independently audited. Read [SECURITY.md](SECURITY.md), and keep the root
 offline with the [root key ceremony](docs/ROOT_KEY_CEREMONY.md). Known limitations:
 
-- **Freshness.** A key log replayed from an old bundle is internally valid, so an attacker
-  who controls distribution could withhold a revocation. Compare the log head across
-  sources, or wait for the planned witness and transparency support.
+- **Freshness needs witnesses.** A key log replayed from an old bundle is internally valid.
+  Without `--cosigs`, an attacker who controls distribution can withhold a revocation.
+  Require a quorum of fresh witness cosignatures (see [Witnesses](#witnesses)) to close that.
+  Witnesses are only as independent as the people running them.
 - **Hybrid KEM combiner.** It does not yet bind the ciphertext and public keys the way
   [X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) does.
 - **CNSA 2.0.** The parameter sets match CNSA 2.0 (ML-KEM-1024, ML-DSA-87), but CNSA 2.0
@@ -255,8 +286,7 @@ offline with the [root key ceremony](docs/ROOT_KEY_CEREMONY.md). Known limitatio
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md). Next: key-log witnesses (cosigned heads) for freshness,
-`pqm-hybrid-v2` with X-Wing-style binding, an optional Ed25519 co-signature for
+See [ROADMAP.md](ROADMAP.md). Next: `pqm-hybrid-v2` with X-Wing-style binding, an optional Ed25519 co-signature for
 classical defense in depth, a DSSE/in-toto envelope, and HSM-backed signers.
 
 ## Author

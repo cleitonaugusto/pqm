@@ -29,6 +29,7 @@ use std::process::ExitCode;
 use pqm::dsa::SigningKey;
 use pqm::rotation::{KeyId, RotatingSigningKey, ID_OVERHEAD};
 use pqm::trust::{Event, KeyLog, KeyStatus, RootKey, RootVerifyingKey, TrustState, ROOT_VK_BYTES};
+use pqm::witness::{self, Checkpoint, Policy};
 use serde::{Deserialize, Serialize};
 use sha3::{Digest, Sha3_256};
 
@@ -474,10 +475,27 @@ fn bundle_trust(bundle: &Path, pinned: &str) -> Result<TrustState> {
 fn cmd_verify(mut args: Vec<String>) -> Result<()> {
     let bundle = take_flag(&mut args, "--trust")?;
     let pinned = take_flag(&mut args, "--root")?;
-    let (file, data, packet) =
-        read_signed(&mut args, "verify <file> [--sig <file.pqmsig>] [--trust <bundle> --root <fingerprint>]")?;
+    if bundle.is_none() && args.iter().any(|a| a == "--cosigs") {
+        return Err("--cosigs needs --trust and --root".into());
+    }
+    let policy = witness_policy(&mut args)?;
+    let (file, data, packet) = read_signed(
+        &mut args,
+        "verify <file> [--sig <file.pqmsig>] [--trust <bundle> --root <fingerprint> \
+         [--cosigs <file.pqmcosig> --witness <fingerprint>... [--quorum N] [--max-age 7d]]]",
+    )?;
+    let mut witnessed = None;
     let state = match (bundle, pinned) {
-        (Some(b), Some(r)) => bundle_trust(Path::new(&b), &r)?,
+        (Some(b), Some(r)) => {
+            let state = bundle_trust(Path::new(&b), &r)?;
+            if let Some((policy, cosigs)) = policy {
+                let n = policy
+                    .check(&parse_fingerprint(&r)?, &state, &cosigs, now())
+                    .map_err(|e| format!("trust bundle rejected: {e}"))?;
+                witnessed = Some((n, policy.quorum));
+            }
+            state
+        }
         (None, None) => {
             let project = Project::open()?;
             project.trust(&project.load()?)?
@@ -492,6 +510,9 @@ fn cmd_verify(mut args: Vec<String>) -> Result<()> {
     println!("  key        {} (ML-DSA-87, {})", v.key_id, status_name(state.status(KeyId(v.key_id)).expect("checked")));
     println!("  nonce      {}", v.nonce);
     println!("  key log    {} entries, head {}", state.entries().len(), short(&hex(&state.head())));
+    if let Some((n, quorum)) = witnessed {
+        println!("  witnesses  {n} cosigned this head (quorum {quorum})");
+    }
     Ok(())
 }
 
@@ -612,6 +633,168 @@ fn cmd_log() -> Result<()> {
     }
     println!();
     println!("Head: {}", hex(&state.head()));
+    Ok(())
+}
+
+// ── Witnesses ─────────────────────────────────────────────────────────────────
+
+/// Parses `7d`, `24h`, `30m`, `90s` or a plain number of seconds.
+fn parse_duration(s: &str) -> Result<u64> {
+    let (num, unit) = match s.char_indices().last() {
+        Some((i, c)) if c.is_ascii_alphabetic() => (&s[..i], c),
+        _ => (s, 's'),
+    };
+    let n: u64 = num.parse().map_err(|_| format!("`{s}` is not a duration such as 7d or 3600"))?;
+    let mult = match unit {
+        's' => 1,
+        'm' => 60,
+        'h' => 3_600,
+        'd' => 86_400,
+        _ => return Err(format!("`{s}`: use s, m, h or d")),
+    };
+    n.checked_mul(mult).ok_or_else(|| format!("`{s}` is too long"))
+}
+
+fn read_cosigs(path: &Path) -> Result<Vec<(pqm::dsa::VerifyingKey, Vec<u8>)>> {
+    let bytes = fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+    witness::decode_file(&bytes).ok_or_else(|| format!("{} is not a PQM cosignature file", path.display()))
+}
+
+/// Builds the installer's witness policy from `--cosigs`, `--witness`,
+/// `--quorum` and `--max-age`, or `None` when no witness flag is given.
+fn witness_policy(args: &mut Vec<String>) -> Result<Option<(Policy, Vec<Vec<u8>>)>> {
+    let cosigs = take_flag(args, "--cosigs")?;
+    let mut pins = Vec::new();
+    while let Some(fp) = take_flag(args, "--witness")? {
+        pins.push(parse_fingerprint(&fp)?);
+    }
+    let quorum = take_flag(args, "--quorum")?;
+    let max_age = take_flag(args, "--max-age")?;
+    let Some(cosigs) = cosigs else {
+        if pins.is_empty() && quorum.is_none() && max_age.is_none() {
+            return Ok(None);
+        }
+        return Err("--witness, --quorum and --max-age need --cosigs <file.pqmcosig>".into());
+    };
+    if pins.is_empty() {
+        return Err("--cosigs needs at least one --witness <fingerprint>".into());
+    }
+    let records = read_cosigs(Path::new(&cosigs))?;
+    let mut witnesses = Vec::new();
+    for pin in &pins {
+        let vk = records
+            .iter()
+            .map(|(vk, _)| vk)
+            .find(|vk| &witness::fingerprint(vk) == pin)
+            .ok_or_else(|| format!("no cosignature from pinned witness {}", short(&hex(pin))))?;
+        witnesses.push(vk.clone());
+    }
+    let quorum = match quorum {
+        Some(q) => q.parse().map_err(|_| format!("--quorum `{q}` is not a number"))?,
+        None => witnesses.len(),
+    };
+    let max_age = parse_duration(max_age.as_deref().unwrap_or("7d"))?;
+    let sigs = records.into_iter().map(|(_, s)| s).collect();
+    Ok(Some((Policy { witnesses, quorum, max_age }, sigs)))
+}
+
+fn cmd_witness(mut args: Vec<String>) -> Result<()> {
+    let sub = if args.is_empty() { String::new() } else { args.remove(0) };
+    match sub.as_str() {
+        "keygen" => witness_keygen(args),
+        "cosign" => witness_cosign(args),
+        _ => Err("usage: pqm witness keygen <dir> | pqm witness cosign --key <witness.key> \
+                  --trust <bundle> --root <fingerprint> --out <file.pqmcosig> [--state <file>]"
+            .into()),
+    }
+}
+
+fn witness_keygen(args: Vec<String>) -> Result<()> {
+    let dir = one_file(&args, "witness keygen <dir>")?;
+    fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    let sk = SigningKey::generate();
+    let vk = sk.verifying_key();
+    write_secret(&dir.join("witness.key"), &sk.to_seed_bytes())?;
+    write_atomic(&dir.join("witness.pub"), &vk.to_bytes())?;
+    println!("Created ML-DSA-87 witness key in {}", dir.display());
+    println!("  fingerprint {}", hex(&witness::fingerprint(&vk)));
+    println!("Installers pin it with --witness <fingerprint>.");
+    Ok(())
+}
+
+/// The last checkpoint this witness cosigned for each root, one per line:
+/// `<root fingerprint> <size> <head>`.
+fn read_witness_state(path: &Path) -> Result<Vec<(String, u64, String)>> {
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("reading {}: {e}", path.display())),
+    };
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            match f[..] {
+                [root, size, head] => Ok((root.to_string(), size.parse().map_err(|_| "bad size")?, head.to_string())),
+                _ => Err(format!("{} is corrupt", path.display())),
+            }
+        })
+        .collect()
+}
+
+fn witness_cosign(mut args: Vec<String>) -> Result<()> {
+    let usage = "witness cosign --key <witness.key> --trust <bundle> --root <fingerprint> \
+                 --out <file.pqmcosig> [--state <file>]";
+    let key = take_flag(&mut args, "--key")?.ok_or_else(|| format!("usage: pqm {usage}"))?;
+    let bundle = take_flag(&mut args, "--trust")?.ok_or_else(|| format!("usage: pqm {usage}"))?;
+    let root = take_flag(&mut args, "--root")?.ok_or_else(|| format!("usage: pqm {usage}"))?;
+    let out = PathBuf::from(take_flag(&mut args, "--out")?.ok_or_else(|| format!("usage: pqm {usage}"))?);
+    let state_path = take_flag(&mut args, "--state")?
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(format!("{key}.state")));
+    if !args.is_empty() {
+        return Err(format!("usage: pqm {usage}"));
+    }
+
+    let seed = fs::read(&key).map_err(|e| format!("reading {key}: {e}"))?;
+    let sk = SigningKey::from_seed_bytes(&seed).map_err(|_| format!("{key} is not a witness key"))?;
+    let fp = parse_fingerprint(&root)?;
+    let state = bundle_trust(Path::new(&bundle), &root)?;
+    let size = state.entries().len() as u64;
+    let head = hex(&state.head());
+    let root_hex = hex(&fp);
+
+    // Never cosign a log that doesn't extend the last one cosigned for this root:
+    // two different histories under one root means the root holder forked the log.
+    let mut seen = read_witness_state(&state_path)?;
+    if let Some((_, last_size, last_head)) = seen.iter().find(|(r, _, _)| *r == root_hex) {
+        let extends = *last_size <= size
+            && (*last_size == 0 || hex(&state.entries()[*last_size as usize - 1].hash) == *last_head);
+        if !extends {
+            return Err(format!(
+                "refusing to cosign: this log does not extend the one cosigned earlier \
+                 ({last_size} entries, head {}). The root may have forked its history.",
+                short(last_head)
+            ));
+        }
+    }
+
+    let cp = Checkpoint::new(&fp, &state, now());
+    let cosig = witness::cosign(&sk, &cp);
+    let vk = sk.verifying_key();
+    let me = witness::fingerprint(&vk);
+    let mut records = if out.exists() { read_cosigs(&out)? } else { Vec::new() };
+    records.retain(|(w, _)| witness::fingerprint(w) != me);
+    records.push((vk, cosig));
+    write_atomic(&out, &witness::encode_file(&records))?;
+
+    seen.retain(|(r, _, _)| *r != root_hex);
+    seen.push((root_hex, size, head.clone()));
+    let text: String = seen.iter().map(|(r, n, h)| format!("{r} {n} {h}\n")).collect();
+    write_atomic(&state_path, text.as_bytes())?;
+
+    println!("Cosigned key log head {} ({size} entries) as witness {}", short(&head), short(&hex(&me)));
+    println!("  wrote {} ({} cosignature(s))", out.display(), records.len());
     Ok(())
 }
 
@@ -828,6 +1011,15 @@ INSTALLER:
     verify <file> --trust <bundle> --root <fingerprint>
                                            Verify anywhere, pinning only the root
     install <file> [--sig S]               Verify, then store in .pqm/cas/
+    verify ... --cosigs <C> --witness <fp> [--witness <fp>...] [--quorum N] [--max-age 7d]
+                                           Also require fresh witness cosignatures
+                                           on the current key log head
+
+WITNESS:
+    witness keygen <dir>                   Create an ML-DSA-87 witness key
+    witness cosign --key K --trust B --root FP --out C [--state S]
+                                           Check the log extends the last one seen,
+                                           then cosign its head
 
 OTHER:
     hybrid                                 Run an X25519 + ML-KEM-1024 key exchange
@@ -859,6 +1051,7 @@ fn main() -> ExitCode {
         "log" => cmd_log(),
         "compliance-report" => cmd_compliance_report(args),
         "hybrid" => cmd_hybrid(),
+        "witness" => cmd_witness(args),
         "help" | "-h" | "--help" => {
             print_help();
             Ok(())

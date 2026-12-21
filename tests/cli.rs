@@ -269,3 +269,101 @@ fn commands_require_a_project() {
     let err = sb.fails(&["publish", "pkg.tgz"]);
     assert!(err.contains("pqm init"), "{err}");
 }
+
+fn witness_fingerprint(out: &str) -> String {
+    out.lines()
+        .find_map(|l| l.trim().strip_prefix("fingerprint "))
+        .expect("keygen prints the fingerprint")
+        .to_string()
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for e in fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let dst = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &dst);
+        } else {
+            fs::copy(e.path(), dst).unwrap();
+        }
+    }
+}
+
+#[test]
+fn witnesses_block_frozen_bundles_and_forked_logs() {
+    let publisher = Sandbox::new("wpub");
+    init_and_publish(&publisher);
+    let root = root_fingerprint(&publisher);
+    publisher.ok(&["export-trust", "t1.pqmtrust"]);
+    let keylog_v1 = fs::read(publisher.path(".pqm/keylog")).unwrap();
+
+    // Two independent witnesses cosign the current head.
+    let w = Sandbox::new("wit");
+    let fp_a = witness_fingerprint(&w.ok(&["witness", "keygen", "a"]));
+    let fp_b = witness_fingerprint(&w.ok(&["witness", "keygen", "b"]));
+    let t1 = publisher.path("t1.pqmtrust");
+    for key in ["a/witness.key", "b/witness.key"] {
+        w.ok(&["witness", "cosign", "--key", key, "--trust", t1.to_str().unwrap(), "--root", &root, "--out", "c1.pqmcosig"]);
+    }
+
+    let inst = Sandbox::new("winst");
+    for f in ["pkg.tgz", "pkg.tgz.pqmsig", "t1.pqmtrust"] {
+        fs::copy(publisher.path(f), inst.path(f)).unwrap();
+    }
+    fs::copy(w.path("c1.pqmcosig"), inst.path("c1.pqmcosig")).unwrap();
+    let verify = |bundle: &str, cosigs: &str, max_age: &str| {
+        inst.pqm(&[
+            "verify", "pkg.tgz", "--trust", bundle, "--root", &root, "--cosigs", cosigs,
+            "--witness", &fp_a, "--witness", &fp_b, "--max-age", max_age,
+        ])
+    };
+    let out = verify("t1.pqmtrust", "c1.pqmcosig", "1h");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("2 cosigned this head (quorum 2)"));
+
+    // An attacker keeps serving the old bundle with its old cosignatures:
+    // once they're older than --max-age, the installer refuses.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let out = verify("t1.pqmtrust", "c1.pqmcosig", "1s");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("0 of 2 required witnesses"));
+
+    // Old cosignatures don't vouch for a newer head either.
+    publisher.ok(&["rotate-key"]);
+    publisher.ok(&["rotate-key", "--revoke", "1"]);
+    publisher.ok(&["export-trust", "t2.pqmtrust"]);
+    fs::copy(publisher.path("t2.pqmtrust"), inst.path("t2.pqmtrust")).unwrap();
+    let out = verify("t2.pqmtrust", "c1.pqmcosig", "1h");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("0 of 2"));
+
+    // Witness A cosigns the real history...
+    let t2 = publisher.path("t2.pqmtrust");
+    w.ok(&["witness", "cosign", "--key", "a/witness.key", "--trust", t2.to_str().unwrap(), "--root", &root, "--out", "c2.pqmcosig"]);
+
+    // ...so it refuses a second history the same root built from the first entry.
+    let fork = Sandbox::new("wfork");
+    copy_dir(&publisher.path(".pqm"), &fork.path(".pqm"));
+    fs::write(fork.path(".pqm/keylog"), &keylog_v1).unwrap();
+    for id in [2, 3] {
+        let _ = fs::remove_file(fork.path(&format!(".pqm/keys/signing-{id}.key")));
+    }
+    fork.ok(&["rotate-key"]);
+    fork.ok(&["export-trust", "forked.pqmtrust"]);
+    let forked = fork.path("forked.pqmtrust");
+    let err = w.fails(&["witness", "cosign", "--key", "a/witness.key", "--trust", forked.to_str().unwrap(), "--root", &root, "--out", "c3.pqmcosig"]);
+    assert!(err.contains("forked"), "{err}");
+    // Witness B never saw the real head, so it would cosign either branch:
+    // that's why installers ask for a quorum of independent witnesses.
+}
+
+#[test]
+fn witness_flags_are_checked() {
+    let sb = Sandbox::new("wflags");
+    init_and_publish(&sb);
+    let err = sb.fails(&["verify", "pkg.tgz", "--witness", &"00".repeat(32)]);
+    assert!(err.contains("need --cosigs"), "{err}");
+    let err = sb.fails(&["verify", "pkg.tgz", "--cosigs", "x.pqmcosig", "--witness", &"00".repeat(32)]);
+    assert!(err.contains("--trust and --root"), "{err}");
+}

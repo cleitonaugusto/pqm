@@ -40,9 +40,14 @@ Out of scope today:
 
 ## Known limitations
 
-- **Freshness.** An old but authentic key log verifies. An attacker who controls
-  distribution can withhold a revocation (a freeze attack). Mitigation for now is to
-  compare the log head across independent sources. Cosigned heads (witnesses) are planned.
+- **Freshness depends on witnesses.** An old but authentic key log verifies on its own.
+  An attacker who controls distribution can withhold a revocation (a freeze attack)
+  unless installers require fresh witness cosignatures (`--cosigs`, `--witness`,
+  `--max-age`). Witnesses are only as independent as the people running them, and a
+  witness that never saw the real head can be shown a fork, which is why installers
+  should require a quorum.
+- **Witness clocks.** Cosignature freshness uses the witness's clock and the
+  installer's clock, with 5 minutes of allowed skew.
 - **Timestamps** in the key log are asserted by the root holder, not by a time authority.
 
 - **Hybrid combiner.** `derive_hybrid_session_key` is `SHA3-256(x25519_ss ‖ ml_kem_ss ‖ label)`.

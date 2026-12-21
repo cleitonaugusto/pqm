@@ -4,7 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [0.3.1] - 2026-12-21
+## [0.4.0] - 2026-12-21
+
+### Added
+
+- **Witness cosignatures** (`witness` module, `trust` feature). A witness holds an
+  ML-DSA-87 key and cosigns a checkpoint of the key log: root fingerprint, size, head
+  and time. `pqm witness keygen` creates a witness key; `pqm witness cosign` replays a
+  trust bundle, refuses to sign a log that doesn't extend the last one it cosigned for
+  that root (fork detection), and writes a `.pqmcosig` file.
+- `pqm verify --cosigs <file> --witness <fp>... [--quorum N] [--max-age 7d]` requires a
+  quorum of pinned witnesses to have cosigned the current head recently. A frozen
+  (replayed) bundle fails once its cosignatures age out. This closes the freshness
+  limitation documented in 0.3.
+- Fuzz target for the cosignature file parser.
+
+ - 2026-12-21
 
 ### Changed
 

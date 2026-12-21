@@ -41,3 +41,10 @@ path = "fuzz_targets/channel.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "cosig_file"
+path = "fuzz_targets/cosig_file.rs"
+test = false
+doc = false
+bench = false

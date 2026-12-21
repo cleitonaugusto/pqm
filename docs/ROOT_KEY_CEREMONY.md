@@ -92,8 +92,9 @@ bundle. Packages signed by the revoked keys are rejected by every installer that
 fetches the new bundle.
 
 An attacker who controls distribution can keep serving the old bundle (a freeze
-attack). Until witness cosignatures land (see [ROADMAP.md](../ROADMAP.md)),
-tell installers through a second channel when a revocation happens.
+attack). Installers that require fresh witness cosignatures (`pqm verify --cosigs
+… --witness … --max-age …`, see the README) reject it automatically. Without
+witnesses, tell installers through a second channel when a revocation happens.
 
 ## 6. If the root is lost or compromised
 
