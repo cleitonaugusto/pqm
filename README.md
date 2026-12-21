@@ -53,7 +53,7 @@ As of December 2026, from each project's public documentation:
 | `no_std` library | ✓ | ✗ | not documented | ✗ |
 
 Sigstore is the right answer for keyless, identity-based signing and will matter more as
-its ML-DSA support matures. PQM targets the case it does not cover yet: publishers who
+its ML-DSA support matures. PQM targets the case it doesn't cover yet: publishers who
 manage their own keys and want the whole chain post-quantum today.
 
 ## FAQ
@@ -65,27 +65,27 @@ users ship binaries, firmware or internal packages and need post-quantum signatu
 can show an auditor, or Rust projects that want signed releases today. The library also
 runs in `no_std` for embedded verifiers.
 
-**Why bother now? Quantum computers that break ECDSA do not exist yet.**
+**Why bother now? Quantum computers that break ECDSA don't exist yet.**
 Signatures outlive the keys' safety: a release signed today is still installed years
 from now. That is why CNSA 2.0 puts software and firmware signing first in its migration
 schedule, and in December 2026 US agencies and AI labs asked for that migration to speed up.
 
 **Why not Sigstore?**
 Use Sigstore if you want keyless, identity-based signing. Its ML-DSA support is
-experimental and not available on the public instance yet
+experimental and isn't available on the public instance yet
 ([status](https://github.com/sigstore/cosign/issues/4960)). PQM is for publishers who
 hold their own keys and want the whole chain post-quantum now, verifiable offline from
 one pinned fingerprint.
 
 **Other tools already sign with ML-DSA. What is different?**
-They use a single key. If that key leaks, or ML-DSA itself falls, the only key that
+They use a single key, and that's the problem. If that key leaks, or ML-DSA itself falls, the only key that
 could announce a replacement is the compromised one. PQM separates a hash-based SLH-DSA
 root from ML-DSA signing keys and records every rotation and revocation in a root-signed,
 hash-chained log, so installers learn about revocations and recover without
 re-provisioning.
 
 **Is it production-ready?**
-Not yet audited. The cryptography comes from the RustCrypto `ml-dsa`, `ml-kem` and
+It isn't audited yet. The cryptography comes from the RustCrypto `ml-dsa`, `ml-kem` and
 `slh-dsa` crates; PQM adds the formats, the key log and the CLI. Read the
 [limitations](#security) before relying on it, and follow the
 [root key ceremony](docs/ROOT_KEY_CEREMONY.md) to keep the root offline.
