@@ -6,6 +6,7 @@ authors:
   - family-names: "Correa Bezerra"
     given-names: "Cleiton Augusto"
     alias: "cleitonaugusto"
+    email: "augusto.cleiton@gmail.com"
 repository-code: "https://github.com/cleitonaugusto/pqm"
 url: "https://github.com/cleitonaugusto/pqm"
 license: "MIT OR Apache-2.0"

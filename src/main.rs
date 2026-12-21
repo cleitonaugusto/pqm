@@ -835,7 +835,8 @@ OTHER:
 
 Exit status is non-zero whenever a verification fails.
 
-By Cleiton Augusto Correa Bezerra - https://github.com/cleitonaugusto/pqm",
+By Cleiton Augusto Correa Bezerra <augusto.cleiton@gmail.com>
+https://github.com/cleitonaugusto/pqm",
         pqm::VERSION
     );
 }

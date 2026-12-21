@@ -229,7 +229,8 @@ cryptography, compiler correctness and software supply-chain security.
 
 - **Hire or consult:** post-quantum migration planning, PQC in Rust (`no_std` included),
   signing and key-management design, code review of cryptographic code.
-  Reach out through [GitHub](https://github.com/cleitonaugusto).
+  Email [augusto.cleiton@gmail.com](mailto:augusto.cleiton@gmail.com) or reach out through
+  [GitHub](https://github.com/cleitonaugusto).
 - **Sponsor:** if PQM is useful to you or your company, consider
   [sponsoring the work](https://github.com/sponsors/cleitonaugusto).
 - **Cite:** see [CITATION.cff](CITATION.cff), or use GitHub's "Cite this repository" button.
