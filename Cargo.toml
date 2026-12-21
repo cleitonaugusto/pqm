@@ -1,14 +1,21 @@
 [package]
 name = "pqm"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 rust-version = "1.87"
-description = "Post-quantum package signing and verification: ML-DSA-87, ML-KEM-1024, hybrid X25519 key exchange"
+description = "Post-quantum package signing with a hash-based trust root: ML-DSA-87 signatures, an SLH-DSA-signed key log for rotation and revocation, ML-KEM-1024"
+repository = "https://github.com/cleitonaugusto/pqm"
+homepage = "https://github.com/cleitonaugusto/pqm"
+documentation = "https://docs.rs/pqm"
 license = "MIT OR Apache-2.0"
 authors = ["Cleiton Augusto Correa Bezerra"]
 readme = "README.md"
+exclude = ["/.github", "/graphify-out", "/.pqm"]
 keywords = ["post-quantum", "ml-dsa", "ml-kem", "supply-chain", "signing"]
 categories = ["cryptography", "command-line-utilities", "no-std"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [dependencies]
 # Post-quantum cryptography — NIST FIPS 203/204

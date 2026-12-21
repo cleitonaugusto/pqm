@@ -13,6 +13,11 @@ signature algorithm solves half the problem. The other half is how installers le
 which keys to trust, how keys rotate, and how a compromised key gets revoked, all
 without a classical algorithm anywhere in the chain.
 
+**Why now.** In December 2026 US agencies and AI labs disclosed newly found weaknesses in
+some classical cryptography in use and called for a faster move to post-quantum algorithms
+([joint statement](https://www.anthropic.com/news/joint-statement-cryptography)). PQM's root
+of trust depends on no number-theoretic assumption at all, only on SHA-3.
+
 PQM covers both halves with two tiers of keys built on **different hardness assumptions**:
 
 | Tier | Algorithm | Security rests on | Signs | Kept |
@@ -48,7 +53,7 @@ manage their own keys and want the whole chain post-quantum today.
 ## Quick start
 
 ```console
-$ cargo install --path .
+$ cargo install pqm
 
 # Publisher
 $ pqm init

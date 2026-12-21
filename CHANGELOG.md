@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-21
+
+### Changed
+
+- Crate metadata for crates.io and docs.rs (repository, documentation, docs.rs all-features).
+- ROADMAP.md is now a technical roadmap.
+- README: CI badge, `cargo install pqm`, context on the December 2026 migration push.
+
+### Fixed
+
+- `no_std` test build (unused import, `std`-only KEM tests now gated) and leftover test payloads.
+
 ## [0.3.0] - 2026-12-14
 
 ### Fixed
