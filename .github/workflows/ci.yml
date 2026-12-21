@@ -54,3 +54,18 @@ jobs:
       - run: cargo doc --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+
+  fuzz:
+    name: fuzz (60s per target)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - name: run targets
+        run: |
+          for t in keylog signed_packet channel; do
+            cargo +nightly fuzz run "$t" -- -max_total_time=60 -max_len=4096
+          done

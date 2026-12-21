@@ -10,7 +10,7 @@ documentation = "https://docs.rs/pqm"
 license = "MIT OR Apache-2.0"
 authors = ["Cleiton Augusto Correa Bezerra <augusto.cleiton@gmail.com>"]
 readme = "README.md"
-exclude = ["/.github", "/graphify-out", "/.pqm", "/docs"]
+exclude = ["/.github", "/graphify-out", "/.pqm", "/docs", "/fuzz"]
 keywords = ["post-quantum", "ml-dsa", "ml-kem", "supply-chain", "signing"]
 categories = ["cryptography", "command-line-utilities", "no-std"]
 

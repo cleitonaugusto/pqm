@@ -1,0 +1,43 @@
+[package]
+name = "pqm-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.pqm]
+path = ".."
+default-features = false
+features = ["std", "trust"]
+
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "keylog"
+path = "fuzz_targets/keylog.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "signed_packet"
+path = "fuzz_targets/signed_packet.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "channel"
+path = "fuzz_targets/channel.rs"
+test = false
+doc = false
+bench = false

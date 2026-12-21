@@ -56,6 +56,40 @@ Sigstore is the right answer for keyless, identity-based signing and will matter
 its ML-DSA support matures. PQM targets the case it does not cover yet: publishers who
 manage their own keys and want the whole chain post-quantum today.
 
+## FAQ
+
+**What is it for?**
+Proving that the artifact you install is exactly what its publisher released, in a way
+that still holds once classical signatures (RSA, ECDSA, Ed25519) can be forged. Typical
+users ship binaries, firmware or internal packages and need post-quantum signatures they
+can show an auditor, or Rust projects that want signed releases today. The library also
+runs in `no_std` for embedded verifiers.
+
+**Why bother now? Quantum computers that break ECDSA do not exist yet.**
+Signatures outlive the keys' safety: a release signed today is still installed years
+from now. That is why CNSA 2.0 puts software and firmware signing first in its migration
+schedule, and in December 2026 US agencies and AI labs asked for that migration to speed up.
+
+**Why not Sigstore?**
+Use Sigstore if you want keyless, identity-based signing. Its ML-DSA support is
+experimental and not available on the public instance yet
+([status](https://github.com/sigstore/cosign/issues/4960)). PQM is for publishers who
+hold their own keys and want the whole chain post-quantum now, verifiable offline from
+one pinned fingerprint.
+
+**Other tools already sign with ML-DSA. What is different?**
+They use a single key. If that key leaks, or ML-DSA itself falls, the only key that
+could announce a replacement is the compromised one. PQM separates a hash-based SLH-DSA
+root from ML-DSA signing keys and records every rotation and revocation in a root-signed,
+hash-chained log, so installers learn about revocations and recover without
+re-provisioning.
+
+**Is it production-ready?**
+Not yet audited. The cryptography comes from the RustCrypto `ml-dsa`, `ml-kem` and
+`slh-dsa` crates; PQM adds the formats, the key log and the CLI. Read the
+[limitations](#security) before relying on it, and follow the
+[root key ceremony](docs/ROOT_KEY_CEREMONY.md) to keep the root offline.
+
 ## Quick start
 
 ```console
@@ -192,6 +226,7 @@ Supply a hardware RNG through the `*_from_rng` / `*_with_rng` functions.
 $ cargo test                                # 52 unit, 11 end-to-end CLI, 7 doctests
 $ cargo test --lib --no-default-features    # no_std + alloc
 $ cargo clippy --all-targets -- -D warnings
+$ cargo +nightly fuzz run keylog            # also: signed_packet, channel
 ```
 
 The end-to-end suite (`tests/cli.rs`) runs the real binary against tampered content,
@@ -200,9 +235,14 @@ content-addressed store, a forged key-log entry, a substituted root key and a wr
 pinned fingerprint. It also covers an installer that has nothing but the bundle and the
 fingerprint. CI runs on stable and MSRV 1.87 across the feature matrix.
 
+Three [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets feed arbitrary bytes to
+the parsers that see attacker-controlled input: the key log, signed package packets and
+channel packets. CI runs each one on every push.
+
 ## Security
 
-PQM has **not** been independently audited. Read [SECURITY.md](SECURITY.md). Known limitations:
+PQM has **not** been independently audited. Read [SECURITY.md](SECURITY.md), and keep the root
+offline with the [root key ceremony](docs/ROOT_KEY_CEREMONY.md). Known limitations:
 
 - **Freshness.** A key log replayed from an old bundle is internally valid, so an attacker
   who controls distribution could withhold a revocation. Compare the log head across
@@ -233,6 +273,9 @@ cryptography, compiler correctness and software supply-chain security.
   [GitHub](https://github.com/cleitonaugusto).
 - **Sponsor:** if PQM is useful to you or your company, consider
   [sponsoring the work](https://github.com/sponsors/cleitonaugusto).
+- **Related work:** [CleitonQ](https://github.com/cleitonaugusto/CleitonQ), post-quantum
+  authenticated command and control for drones and robots (MAVLink, ROS 2), with
+  PKCS#11 and TPM 2.0 signers. PQM's primitives started there.
 - **Cite:** see [CITATION.cff](CITATION.cff), or use GitHub's "Cite this repository" button.
 
 The mascot is **Tardi**, a tardigrade: the animal that survives vacuum, radiation and
