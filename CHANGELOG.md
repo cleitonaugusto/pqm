@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-21
+
+### Added
+
+- **Ed25519 co-signatures** (`cosign` module, `ed25519` feature). `CoSigningKey`
+  signs a package with both ML-DSA-87 and Ed25519 over the same `[payload | nonce]`;
+  `CoVerifyingKey::verify` requires both signatures and the monotonic nonce. A
+  co-signed packet is a plain `dsa` packet with a 64-byte Ed25519 signature appended
+  (`[payload | nonce | ml_dsa_sig | ed25519_sig]`), so a pure ML-DSA verifier still
+  accepts the stripped inner packet. Defense in depth for the PQ transition: forging
+  requires breaking both the lattice and the elliptic-curve scheme. The Ed25519 half
+  is domain-separated (`pqm-ed25519-cosign-v1`).
+
 ## [0.5.0] - 2026-12-21
 
 ### Added

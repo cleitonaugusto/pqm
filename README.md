@@ -49,7 +49,7 @@ As of December 2026, from each project's public documentation:
 | Root of trust independent of lattices | ✓ SLH-DSA (hash-based) | ✗ | ✗ | ✗ |
 | Verify with only a pinned fingerprint, offline | ✓ | needs online roots / TUF | ✓ single key | ✓ single key |
 | Protection against replayed (frozen) trust data | ✓ post-quantum witness cosignatures | ✓ TUF timestamps (classical) | ✗ | ✗ |
-| Classical co-signature (Ed25519) | planned | ✓ (classical only today) | ✓ | ✓ (classical only) |
+| Classical co-signature (Ed25519) | ✓ dual ML-DSA-87 + Ed25519 | ✓ (classical only today) | ✓ | ✓ (classical only) |
 | Secret keys encrypted at rest | ✗ (file permissions) | keyless / KMS | ✓ Argon2id + XChaCha20 | ✓ |
 | Keys in hardware (HSM / TPM2) | ✓ PKCS#11 and TPM2 backends | via KMS | ✗ | ✗ |
 | `no_std` library | ✓ | ✗ | not documented | ✗ |
@@ -223,6 +223,7 @@ assert!(state.registry().verify(&packet, 0).is_some());
 | `channel` | HMAC-SHA3-256 authenticated messages with per-domain keys |
 | `nonce` | Monotonic nonce generators and replay trackers (lock-free variant) |
 | `signer` | `Signer` trait, implemented by the in-memory and hardware signers |
+| `cosign` | `CoSigningKey`: dual ML-DSA-87 + Ed25519 package co-signatures (feature `ed25519`) |
 | `hsm` | `Pkcs11Signer` and `Tpm2Signer`: keep the ML-DSA-87 seed in hardware (features `pkcs11`, `tpm2`) |
 
 | Feature | Default | Enables |
@@ -233,9 +234,31 @@ assert!(state.registry().verify(&packet, 0).is_some());
 | `cli` | ✓ | The `pqm` binary (adds `serde`, `serde_json`) |
 | `pkcs11` | ✗ | `pqm::hsm::Pkcs11Signer` (SoftHSM2, YubiHSM2, Luna, CloudHSM) via `cryptoki` |
 | `tpm2` | ✗ | `pqm::hsm::Tpm2Signer` (RPi5, Jetson, any TPM2) via `tss-esapi` |
+| `ed25519` | ✗ | `pqm::cosign` dual ML-DSA-87 + Ed25519 co-signatures via `ed25519-dalek` |
 
 `--no-default-features` gives a `no_std + alloc` library (with or without `trust`).
 Supply a hardware RNG through the `*_from_rng` / `*_with_rng` functions.
+
+## Dual co-signatures (Ed25519)
+
+During the transition to post-quantum cryptography, when neither family is yet
+trusted alone, the `cosign` module (`ed25519` feature) signs a package with
+**both** ML-DSA-87 and Ed25519 over the same `[payload | nonce]`. Verification
+requires both, so a forger must break both schemes at once: if a lattice attack
+breaks ML-DSA, the Ed25519 half still holds; if a quantum computer breaks
+Ed25519, the ML-DSA half still holds.
+
+```rust,ignore
+use pqm::cosign::CoSigningKey;
+
+let sk = CoSigningKey::generate();          // ML-DSA-87 + Ed25519
+let packet = sk.sign(b"express@4.18.2", 1); // [payload|nonce|ml_dsa_sig|ed25519_sig]
+assert!(sk.verifying_key().verify(&packet, 0).is_some());
+```
+
+A co-signed packet is a plain ML-DSA packet with a 64-byte Ed25519 signature
+appended, so stripping the suffix leaves a packet a pure ML-DSA verifier still
+accepts — adopting co-signatures doesn't break existing verifiers.
 
 ## Hardware signers
 

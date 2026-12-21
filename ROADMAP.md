@@ -5,6 +5,12 @@ no classical algorithm: packages signed with ML-DSA-87, signing keys
 certified and revoked by an SLH-DSA (hash-based) root, and installers that
 need nothing but the root's fingerprint.
 
+## Done (0.6)
+
+- Ed25519 co-signatures (`cosign` module, feature `ed25519`): `CoSigningKey` signs a
+  package with both ML-DSA-87 and Ed25519; `CoVerifyingKey::verify` requires both.
+  Defense in depth for the PQ transition.
+
 ## Done (0.5)
 
 - Hardware signers (`hsm` module): `Pkcs11Signer` (feature `pkcs11`) and `Tpm2Signer`
@@ -32,7 +38,6 @@ need nothing but the root's fingerprint.
 | Item | Why |
 |---|---|
 | `pqm-hybrid-v2` (X-Wing-style combiner) | Binds ciphertext and public keys into the shared secret. |
-| Optional Ed25519 co-signature | Classical defense in depth while ML-DSA implementations mature. |
 | Encrypted keys at rest | Today secret keys are protected only by file permissions (0600). |
 | DSSE / in-toto envelope | Interoperate with SLSA provenance tooling. |
 | Key-age policies | Enforce maximum signing-key age and minimum release age. |

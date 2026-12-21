@@ -14,6 +14,7 @@
 //! | ML-DSA-87 | FIPS 204 | Package signing (non-repudiation) | [`dsa`] |
 //! | ML-KEM-1024 | FIPS 203 | Session key establishment | [`kem`] |
 //! | X25519 + ML-KEM-1024 | hybrid combiner | Defense in depth during PQ transition | [`hybrid`] |
+//! | ML-DSA-87 + Ed25519 | FIPS 204 / RFC 8032 | Dual package co-signature (classical + PQ) | `cosign` |
 //! | HMAC-SHA3-256 | FIPS 198-1 / 202 | Low-overhead per-message authentication | [`channel`] |
 //! | Key IDs + revocation | — | Signing-key rotation | [`rotation`] |
 //! | Monotonic nonces | — | Anti-replay | [`nonce`] |
@@ -35,6 +36,7 @@
 //! | `cli` | yes | the `pqm` binary |
 //! | `pkcs11` | no | `hsm::Pkcs11Signer`: keep the ML-DSA-87 seed in a PKCS#11 HSM |
 //! | `tpm2` | no | `hsm::Tpm2Signer`: keep the ML-DSA-87 seed in a TPM2 NV index |
+//! | `ed25519` | no | `cosign::CoSigningKey`: dual ML-DSA-87 + Ed25519 co-signatures |
 //!
 //! With `--no-default-features` the crate is `no_std + alloc`: bring your own
 //! RNG through the `*_from_rng` / `*_with_rng` constructors.
