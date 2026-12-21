@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use PQM in research or a product, please cite it as below."
+title: "PQM: post-quantum package signing with a hash-based root of trust"
+type: software
+authors:
+  - family-names: "Correa Bezerra"
+    given-names: "Cleiton Augusto"
+    alias: "cleitonaugusto"
+repository-code: "https://github.com/cleitonaugusto/pqm"
+url: "https://github.com/cleitonaugusto/pqm"
+license: "MIT OR Apache-2.0"
+version: "0.3.1"
+date-released: "2026-12-21"
+keywords:
+  - post-quantum cryptography
+  - ML-DSA
+  - SLH-DSA
+  - ML-KEM
+  - software supply chain
+  - Rust

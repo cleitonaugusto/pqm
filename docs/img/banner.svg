@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 300" width="960" height="300" role="img" aria-label="PQM: post-quantum package signing with a hash-based root of trust">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0f172a"/><stop offset="1" stop-color="#1e1b4b"/></linearGradient>
+<pattern id="lat" width="28" height="28" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.6" fill="#334155"/></pattern></defs>
+<rect width="960" height="300" rx="20" fill="url(#bg)"/>
+<rect width="960" height="300" rx="20" fill="url(#lat)" opacity="0.7"/>
+<g transform="translate(40,22) scale(1.0)">
+<ellipse cx="120" cy="248" rx="78" ry="9" fill="#0f172a" opacity="0.12"/>
+<rect x="30" y="112" width="40" height="26" rx="13" fill="#7cc8bb" stroke="#1f4f4a" stroke-width="4"/><line x1="30" y1="134" x2="27" y2="141" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><line x1="36" y1="134" x2="33" y2="141" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><line x1="42" y1="134" x2="39" y2="141" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><rect x="170" y="112" width="40" height="26" rx="13" fill="#7cc8bb" stroke="#1f4f4a" stroke-width="4"/><line x1="198" y1="134" x2="201" y2="141" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><line x1="204" y1="134" x2="207" y2="141" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><line x1="210" y1="134" x2="213" y2="141" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><rect x="30" y="150" width="40" height="26" rx="13" fill="#7cc8bb" stroke="#1f4f4a" stroke-width="4"/><line x1="30" y1="172" x2="27" y2="179" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><line x1="36" y1="172" x2="33" y2="179" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><line x1="42" y1="172" x2="39" y2="179" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><rect x="170" y="150" width="40" height="26" rx="13" fill="#7cc8bb" stroke="#1f4f4a" stroke-width="4"/><line x1="198" y1="172" x2="201" y2="179" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><line x1="204" y1="172" x2="207" y2="179" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><line x1="210" y1="172" x2="213" y2="179" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><rect x="30" y="188" width="40" height="26" rx="13" fill="#7cc8bb" stroke="#1f4f4a" stroke-width="4"/><line x1="30" y1="210" x2="27" y2="217" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><line x1="36" y1="210" x2="33" y2="217" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><line x1="42" y1="210" x2="39" y2="217" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><rect x="170" y="188" width="40" height="26" rx="13" fill="#7cc8bb" stroke="#1f4f4a" stroke-width="4"/><line x1="198" y1="210" x2="201" y2="217" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><line x1="204" y1="210" x2="207" y2="217" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/><line x1="210" y1="210" x2="213" y2="217" stroke="#1f4f4a" stroke-width="2.5" stroke-linecap="round"/>
+<rect x="52" y="52" width="136" height="192" rx="68" fill="#9fe0d4" stroke="#1f4f4a" stroke-width="4"/>
+<path d="M60 128 Q120 142 180 128" fill="none" stroke="#5fae9f" stroke-width="3"/>
+<path d="M56 168 Q120 182 184 168" fill="none" stroke="#5fae9f" stroke-width="3"/>
+<path d="M58 206 Q120 220 182 206" fill="none" stroke="#5fae9f" stroke-width="3"/>
+<circle cx="98" cy="96" r="15" fill="#fff" stroke="#1f4f4a" stroke-width="3"/>
+<circle cx="142" cy="96" r="15" fill="#fff" stroke="#1f4f4a" stroke-width="3"/>
+<circle cx="101" cy="99" r="8" fill="#0f172a"/><circle cx="145" cy="99" r="8" fill="#0f172a"/>
+<circle cx="104" cy="95" r="3" fill="#fff"/><circle cx="148" cy="95" r="3" fill="#fff"/>
+<ellipse cx="80" cy="118" rx="9" ry="5" fill="#f4a3b4" opacity="0.8"/><ellipse cx="160" cy="118" rx="9" ry="5" fill="#f4a3b4" opacity="0.8"/>
+<circle cx="120" cy="120" r="9" fill="#7cc8bb" stroke="#1f4f4a" stroke-width="3"/><circle cx="120" cy="120" r="3.5" fill="#1f4f4a"/>
+<path d="M120 146 L158 158 L158 190 Q158 222 120 238 Q82 222 82 190 L82 158 Z" fill="#7c3aed" stroke="#3b1d8f" stroke-width="4" stroke-linejoin="round"/>
+<path d="M120 154 L150 164 L150 190 Q150 214 120 228" fill="none" stroke="#a78bfa" stroke-width="3" stroke-linecap="round"/>
+<text x="120" y="207" text-anchor="middle" font-family="ui-monospace,Menlo,Consolas,monospace" font-weight="700" font-size="44" fill="#fff">#</text>
+<ellipse cx="80" cy="186" rx="13" ry="10" fill="#7cc8bb" stroke="#1f4f4a" stroke-width="4"/>
+<ellipse cx="160" cy="186" rx="13" ry="10" fill="#7cc8bb" stroke="#1f4f4a" stroke-width="4"/>
+</g>
+<text x="320" y="120" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-weight="800" font-size="78" fill="#fff" letter-spacing="2">PQM</text>
+<text x="320" y="162" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-weight="600" font-size="26" fill="#5eead4">Post-quantum package signing</text>
+<text x="320" y="196" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="22" fill="#cbd5e1">with a hash-based root of trust</text>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="15" font-weight="600">
+<rect x="320" y="222" width="150" height="34" rx="17" fill="#7c3aed"/><text x="395" y="244" text-anchor="middle" fill="#fff">SLH-DSA root</text>
+<rect x="482" y="222" width="130" height="34" rx="17" fill="#0d9488"/><text x="547" y="244" text-anchor="middle" fill="#fff">ML-DSA-87</text>
+<rect x="624" y="222" width="140" height="34" rx="17" fill="#2563eb"/><text x="694" y="244" text-anchor="middle" fill="#fff">ML-KEM-1024</text>
+<rect x="776" y="222" width="140" height="34" rx="17" fill="#334155"/><text x="846" y="244" text-anchor="middle" fill="#e2e8f0">Rust · no_std</text>
+</g>
+</svg>

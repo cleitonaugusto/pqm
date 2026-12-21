@@ -110,6 +110,7 @@
 //! # }
 //! ```
 #![cfg_attr(not(feature = "std"), no_std)]
+#![doc(html_logo_url = "https://raw.githubusercontent.com/cleitonaugusto/pqm/main/docs/img/mascot.svg")]
 extern crate alloc;
 
 pub mod channel;

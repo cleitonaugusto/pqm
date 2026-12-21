@@ -1,5 +1,7 @@
 # PQM — Post-Quantum Manager
 
+<p align="center"><img src="https://raw.githubusercontent.com/cleitonaugusto/pqm/main/docs/img/banner.svg" alt="PQM: post-quantum package signing with a hash-based root of trust, with Tardi the tardigrade mascot" width="100%"></p>
+
 [![CI](https://github.com/cleitonaugusto/pqm/actions/workflows/ci.yml/badge.svg)](https://github.com/cleitonaugusto/pqm/actions/workflows/ci.yml)
 ![MSRV 1.87](https://img.shields.io/badge/MSRV-1.87-blue)
 ![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
@@ -30,6 +32,10 @@ hash-chained **key log**. An installer pins one 32-byte root fingerprint and can
 verify any package, learn every rotation and revocation, and detect a rewritten history,
 with no other trusted channel. If a lattice attack ever breaks ML-DSA, the hash-based
 root still stands and can revoke and replace every operational key.
+
+<p align="center"><img src="https://raw.githubusercontent.com/cleitonaugusto/pqm/main/docs/img/trust-chain.svg" alt="Trust chain: the SLH-DSA root signs a hash-chained key log; the log certifies ML-DSA-87 keys; packages signed by a revoked key are rejected; the installer pins only the root fingerprint" width="100%"></p>
+
+<p align="center"><img src="https://raw.githubusercontent.com/cleitonaugusto/pqm/main/docs/img/two-tiers.svg" alt="If ML-DSA is broken, a single-key design has no way to recover, while PQM's hash-based root revokes and replaces the broken keys" width="100%"></p>
 
 ## How PQM compares
 
@@ -212,6 +218,24 @@ PQM has **not** been independently audited. Read [SECURITY.md](SECURITY.md). Kno
 See [ROADMAP.md](ROADMAP.md). Next: key-log witnesses (cosigned heads) for freshness,
 `pqm-hybrid-v2` with X-Wing-style binding, an optional Ed25519 co-signature for
 classical defense in depth, a DSSE/in-toto envelope, and HSM-backed signers.
+
+## Author
+
+<img src="https://raw.githubusercontent.com/cleitonaugusto/pqm/main/docs/img/mascot.svg" alt="Tardi the tardigrade" width="110" align="right">
+
+PQM is designed and built by **Cleiton Augusto Correa Bezerra**
+([@cleitonaugusto](https://github.com/cleitonaugusto)), a Rust engineer working on
+cryptography, compiler correctness and software supply-chain security.
+
+- **Hire or consult:** post-quantum migration planning, PQC in Rust (`no_std` included),
+  signing and key-management design, code review of cryptographic code.
+  Reach out through [GitHub](https://github.com/cleitonaugusto).
+- **Sponsor:** if PQM is useful to you or your company, consider
+  [sponsoring the work](https://github.com/sponsors/cleitonaugusto).
+- **Cite:** see [CITATION.cff](CITATION.cff), or use GitHub's "Cite this repository" button.
+
+The mascot is **Tardi**, a tardigrade: the animal that survives vacuum, radiation and
+boiling water, holding a hash-shaped shield, because PQM's root of trust rests on hashes alone.
 
 ## License
 

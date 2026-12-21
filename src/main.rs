@@ -833,7 +833,9 @@ OTHER:
     hybrid                                 Run an X25519 + ML-KEM-1024 key exchange
     help                                   Show this message
 
-Exit status is non-zero whenever a verification fails.",
+Exit status is non-zero whenever a verification fails.
+
+By Cleiton Augusto Correa Bezerra - https://github.com/cleitonaugusto/pqm",
         pqm::VERSION
     );
 }
