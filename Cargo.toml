@@ -1,6 +1,6 @@
 [package]
 name = "pqm"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.87"
 description = "Post-quantum package signing with a hash-based trust root: ML-DSA-87 signatures, an SLH-DSA-signed key log for rotation and revocation, ML-KEM-1024"
@@ -14,8 +14,11 @@ exclude = ["/.github", "/graphify-out", "/.pqm", "/docs", "/fuzz"]
 keywords = ["post-quantum", "ml-dsa", "ml-kem", "supply-chain", "signing"]
 categories = ["cryptography", "command-line-utilities", "no-std"]
 
+# Document everything that builds without system libraries. tpm2 is omitted
+# because tss-esapi needs libtss2 headers, which the docs.rs builder lacks; its
+# API is covered by the pkcs11 twin and the README.
 [package.metadata.docs.rs]
-all-features = true
+features = ["std", "hybrid", "trust", "cli", "pkcs11"]
 
 [dependencies]
 # Post-quantum cryptography — NIST FIPS 203/204
@@ -39,6 +42,10 @@ slh-dsa = { version = "0.2", optional = true, default-features = false, features
 # Classical half of the hybrid key exchange (feature "hybrid")
 x25519-dalek = { version = "2", features = ["static_secrets"], optional = true }
 
+# Hardware-backed signing: PKCS#11 HSMs (feature "pkcs11") and TPM2 (feature "tpm2")
+cryptoki = { version = "0.12", optional = true }
+tss-esapi = { version = "7.7", optional = true }
+
 [features]
 default = ["std", "hybrid", "trust", "cli"]
 # OS CSPRNG, file I/O for keys. Without it the crate is no_std + alloc.
@@ -47,6 +54,10 @@ std = ["ml-kem/getrandom", "dep:getrandom"]
 hybrid = ["std", "dep:x25519-dalek"]
 # SLH-DSA-rooted, hash-chained key log (`pqm::trust`).
 trust = ["dep:slh-dsa"]
+# Keep the ML-DSA-87 seed inside a PKCS#11 HSM (`pqm::hsm::Pkcs11Signer`).
+pkcs11 = ["std", "dep:cryptoki"]
+# Keep the ML-DSA-87 seed inside a TPM2 NV index (`pqm::hsm::Tpm2Signer`).
+tpm2 = ["std", "dep:tss-esapi"]
 # The `pqm` command-line tool.
 cli = ["std", "hybrid", "trust", "dep:serde", "dep:serde_json"]
 

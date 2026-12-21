@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-21
+
+### Added
+
+- **Hardware signers** (`hsm` module). `Pkcs11Signer` (feature `pkcs11`) keeps the
+  ML-DSA-87 seed in a PKCS#11 HSM — SoftHSM2, YubiHSM2, Thales Luna, AWS CloudHSM;
+  `Tpm2Signer` (feature `tpm2`) keeps it in a TPM2 NV index — Raspberry Pi 5, Jetson
+  Orin, any TPM2. The seed is read over an authenticated session into a `Zeroizing`
+  buffer at each `sign()` and zeroized immediately, so no key material lives in the
+  process between calls. Both implement the existing `Signer` trait and produce
+  byte-identical packets to `InMemorySigner`. Imported once, offline, during the root
+  key ceremony. Exercised in CI against SoftHSM2 and the `swtpm` simulator
+  (`.github/workflows/hardware.yml`).
+
 ## [0.4.0] - 2026-12-21
 
 ### Added

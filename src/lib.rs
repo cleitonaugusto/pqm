@@ -17,6 +17,7 @@
 //! | HMAC-SHA3-256 | FIPS 198-1 / 202 | Low-overhead per-message authentication | [`channel`] |
 //! | Key IDs + revocation | — | Signing-key rotation | [`rotation`] |
 //! | Monotonic nonces | — | Anti-replay | [`nonce`] |
+//! | Seed in HSM / TPM2 | PKCS#11 / TPM2 | ML-DSA-87 seed off disk, in hardware | `hsm` |
 //!
 //! The signature and KEM arithmetic comes from the RustCrypto
 //! [`ml-kem`](https://crates.io/crates/ml-kem),
@@ -32,6 +33,8 @@
 //! | `hybrid` | yes | [`hybrid::HybridEncapsulator`] / [`hybrid::HybridDecapsulator`] |
 //! | `trust` | yes | `trust`: SLH-DSA root and hash-chained key log; `witness`: cosigned heads |
 //! | `cli` | yes | the `pqm` binary |
+//! | `pkcs11` | no | `hsm::Pkcs11Signer`: keep the ML-DSA-87 seed in a PKCS#11 HSM |
+//! | `tpm2` | no | `hsm::Tpm2Signer`: keep the ML-DSA-87 seed in a TPM2 NV index |
 //!
 //! With `--no-default-features` the crate is `no_std + alloc`: bring your own
 //! RNG through the `*_from_rng` / `*_with_rng` constructors.
@@ -121,6 +124,8 @@ pub mod kem;
 pub mod nonce;
 pub mod rotation;
 pub mod signer;
+#[cfg(any(feature = "pkcs11", feature = "tpm2"))]
+pub mod hsm;
 #[cfg(feature = "trust")]
 pub mod trust;
 #[cfg(feature = "trust")]

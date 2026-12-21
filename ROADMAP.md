@@ -5,6 +5,12 @@ no classical algorithm: packages signed with ML-DSA-87, signing keys
 certified and revoked by an SLH-DSA (hash-based) root, and installers that
 need nothing but the root's fingerprint.
 
+## Done (0.5)
+
+- Hardware signers (`hsm` module): `Pkcs11Signer` (feature `pkcs11`) and `Tpm2Signer`
+  (feature `tpm2`) keep the ML-DSA-87 seed in an HSM or TPM2 NV index, reconstructing
+  the key per `sign()` into a zeroizing buffer. CI against SoftHSM2 and `swtpm`.
+
 ## Done (0.4)
 
 - Witness cosignatures on the key-log head (`pqm witness keygen|cosign`,
@@ -29,7 +35,6 @@ need nothing but the root's fingerprint.
 | Optional Ed25519 co-signature | Classical defense in depth while ML-DSA implementations mature. |
 | Encrypted keys at rest | Today secret keys are protected only by file permissions (0600). |
 | DSSE / in-toto envelope | Interoperate with SLSA provenance tooling. |
-| HSM / PKCS#11 and TPM signers | Keep the root and signing keys off disk. |
 | Key-age policies | Enforce maximum signing-key age and minimum release age. |
 
 ## Not planned

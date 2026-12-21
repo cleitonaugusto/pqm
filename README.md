@@ -51,6 +51,7 @@ As of December 2026, from each project's public documentation:
 | Protection against replayed (frozen) trust data | ✓ post-quantum witness cosignatures | ✓ TUF timestamps (classical) | ✗ | ✗ |
 | Classical co-signature (Ed25519) | planned | ✓ (classical only today) | ✓ | ✓ (classical only) |
 | Secret keys encrypted at rest | ✗ (file permissions) | keyless / KMS | ✓ Argon2id + XChaCha20 | ✓ |
+| Keys in hardware (HSM / TPM2) | ✓ PKCS#11 and TPM2 backends | via KMS | ✗ | ✗ |
 | `no_std` library | ✓ | ✗ | not documented | ✗ |
 
 Sigstore is the right answer for keyless, identity-based signing and will matter more as
@@ -221,7 +222,8 @@ assert!(state.registry().verify(&packet, 0).is_some());
 | `hybrid` | X25519 + ML-KEM-1024 key establishment (feature `hybrid`) |
 | `channel` | HMAC-SHA3-256 authenticated messages with per-domain keys |
 | `nonce` | Monotonic nonce generators and replay trackers (lock-free variant) |
-| `signer` | `Signer` trait so keys can move into an HSM later |
+| `signer` | `Signer` trait, implemented by the in-memory and hardware signers |
+| `hsm` | `Pkcs11Signer` and `Tpm2Signer`: keep the ML-DSA-87 seed in hardware (features `pkcs11`, `tpm2`) |
 
 | Feature | Default | Enables |
 |---|---|---|
@@ -229,9 +231,34 @@ assert!(state.registry().verify(&packet, 0).is_some());
 | `trust` | ✓ | `pqm::trust` (SLH-DSA via `slh-dsa`) |
 | `hybrid` | ✓ | X25519 via `x25519-dalek` |
 | `cli` | ✓ | The `pqm` binary (adds `serde`, `serde_json`) |
+| `pkcs11` | ✗ | `pqm::hsm::Pkcs11Signer` (SoftHSM2, YubiHSM2, Luna, CloudHSM) via `cryptoki` |
+| `tpm2` | ✗ | `pqm::hsm::Tpm2Signer` (RPi5, Jetson, any TPM2) via `tss-esapi` |
 
 `--no-default-features` gives a `no_std + alloc` library (with or without `trust`).
 Supply a hardware RNG through the `*_from_rng` / `*_with_rng` functions.
+
+## Hardware signers
+
+For deployments that must keep the signing key out of process memory, the `hsm`
+module stores the 32-byte ML-DSA-87 seed inside a PKCS#11 HSM (`pkcs11` feature)
+or a TPM2 NV index (`tpm2` feature). At each `sign()` the seed is read over an
+authenticated session into a `Zeroizing` buffer, used to reconstruct the key,
+and zeroized immediately; between calls no key material lives in the process.
+
+```rust,ignore
+use pqm::hsm::{Tpm2Signer, Tpm2Config};
+use pqm::signer::Signer;
+
+let signer = Tpm2Signer::new(Tpm2Config::default())?;   // reads the seed from /dev/tpmrm0
+let packet = signer.sign(b"express@4.18.2", 1)?;
+assert!(signer.verifying_key().verify(&packet, 0).is_some());
+```
+
+Both backends implement the same `Signer` trait as the in-memory signer and
+produce byte-identical packets, so an application moves a key into hardware
+without changing how it verifies. The seed is imported once, offline, during the
+[root key ceremony](docs/ROOT_KEY_CEREMONY.md). PKCS#11 and TPM2 are exercised in
+CI against SoftHSM2 and the `swtpm` simulator.
 
 ## Design
 
