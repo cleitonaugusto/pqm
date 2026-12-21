@@ -45,6 +45,7 @@ x25519-dalek = { version = "2", features = ["static_secrets"], optional = true }
 # Hardware-backed signing: PKCS#11 HSMs (feature "pkcs11") and TPM2 (feature "tpm2")
 cryptoki = { version = "0.12", optional = true }
 tss-esapi = { version = "7.7", optional = true }
+ed25519-dalek = { version = "2", optional = true }
 
 [features]
 default = ["std", "hybrid", "trust", "cli"]
@@ -58,6 +59,8 @@ trust = ["dep:slh-dsa"]
 pkcs11 = ["std", "dep:cryptoki"]
 # Keep the ML-DSA-87 seed inside a TPM2 NV index (`pqm::hsm::Tpm2Signer`).
 tpm2 = ["std", "dep:tss-esapi"]
+# Ed25519 classical co-signatures for defense in depth (`pqm::cosign`).
+ed25519 = ["dep:ed25519-dalek"]
 # The `pqm` command-line tool.
 cli = ["std", "hybrid", "trust", "dep:serde", "dep:serde_json"]
 

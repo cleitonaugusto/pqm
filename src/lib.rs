@@ -124,6 +124,8 @@ pub mod kem;
 pub mod nonce;
 pub mod rotation;
 pub mod signer;
+#[cfg(feature = "ed25519")]
+pub mod cosign;
 #[cfg(any(feature = "pkcs11", feature = "tpm2"))]
 pub mod hsm;
 #[cfg(feature = "trust")]
