@@ -44,8 +44,10 @@ need nothing but the root's fingerprint.
 - SLH-DSA-SHAKE-256s root of trust and a hash-chained, root-signed key log
   (add / retire / revoke, no reused IDs, no un-revoke).
 - Trust bundles: `pqm verify --trust <bundle> --root <fingerprint>` with no project or keys.
-- CLI: `init`, `publish`, `verify`, `install`, `rotate-key`, `export-trust`,
+- CLI: `init`, `publish`, `verify`, `install`, `attest`, `rotate-key`, `export-trust`,
   `keys`, `log`, `compliance-report`, `hybrid`.
+- `pqm attest` / `pqm attest verify`: sign any artifact (npm, pip, `.deb`, container) as
+  a DSSE / in-toto envelope with an ML-DSA-87 signature, checked against the key log (0.9).
 - `no_std` core, MSRV 1.87, CI on Linux and macOS, 70 tests (79 in 0.4).
 
 ## Next
@@ -54,7 +56,6 @@ need nothing but the root's fingerprint.
 |---|---|
 | `pqm-hybrid-v2` (X-Wing-style combiner) | Binds ciphertext and public keys into the shared secret. |
 | Key-age policies | Enforce maximum signing-key age and minimum release age. |
-| `pqm dsse` CLI subcommand | Produce and verify envelopes from the command line (library-only in 0.8). |
 
 ## Not planned
 

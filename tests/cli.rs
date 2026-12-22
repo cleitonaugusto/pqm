@@ -367,3 +367,64 @@ fn witness_flags_are_checked() {
     let err = sb.fails(&["verify", "pkg.tgz", "--cosigs", "x.pqmcosig", "--witness", &"00".repeat(32)]);
     assert!(err.contains("--trust and --root"), "{err}");
 }
+
+#[test]
+fn attest_roundtrips_any_artifact() {
+    // pqm attests an artifact from any ecosystem by digest — here a stand-in for
+    // an `npm pack` tarball — as a DSSE / in-toto envelope, then verifies it.
+    let sb = Sandbox::new("attest");
+    sb.ok(&["init"]);
+    sb.write("express-1.2.3.tgz", b"npm tarball bytes v1.2.3");
+    let out = sb.ok(&["attest", "express-1.2.3.tgz", "--name", "express@1.2.3"]);
+    assert!(out.contains("Attested express@1.2.3"), "{out}");
+    assert!(sb.path("express-1.2.3.tgz.dsse.json").exists());
+
+    let out = sb.ok(&["attest", "verify", "express-1.2.3.tgz.dsse.json", "express-1.2.3.tgz"]);
+    assert!(out.contains("Verified attestation for express@1.2.3"), "{out}");
+    assert!(out.contains("matches attested digest"), "{out}");
+    assert!(out.contains("active"), "{out}");
+}
+
+#[test]
+fn attest_rejects_a_tampered_artifact() {
+    let sb = Sandbox::new("attest-tamper-file");
+    sb.ok(&["init"]);
+    sb.write("pkg.whl", b"pip wheel bytes v1");
+    sb.ok(&["attest", "pkg.whl"]);
+    sb.write("pkg.whl", b"pip wheel bytes v1 + backdoor");
+    let err = sb.fails(&["attest", "verify", "pkg.whl.dsse.json", "pkg.whl"]);
+    assert!(err.contains("does not match the attested digest"), "{err}");
+}
+
+#[test]
+fn attest_rejects_a_tampered_signature() {
+    let sb = Sandbox::new("attest-tamper-sig");
+    sb.ok(&["init"]);
+    sb.write("pkg.deb", b"debian package bytes v1");
+    sb.ok(&["attest", "pkg.deb"]);
+    // Flip the last base64 char of the signature field in the envelope JSON.
+    let p = sb.path("pkg.deb.dsse.json");
+    let json = fs::read_to_string(&p).unwrap();
+    let marker = "\"sig\":\"";
+    let start = json.find(marker).unwrap() + marker.len();
+    let mut bytes = json.into_bytes();
+    bytes[start] = if bytes[start] == b'A' { b'B' } else { b'A' };
+    fs::write(&p, bytes).unwrap();
+    let err = sb.fails(&["attest", "verify", "pkg.deb.dsse.json", "pkg.deb"]);
+    assert!(err.contains("no trusted key signed"), "{err}");
+}
+
+#[test]
+fn attestation_from_another_project_is_rejected() {
+    let attacker = Sandbox::new("attest-attacker");
+    attacker.ok(&["init"]);
+    attacker.write("pkg.tgz", b"artifact bytes");
+    attacker.ok(&["attest", "pkg.tgz", "--name", "pkg@1.0.0"]);
+
+    let victim = Sandbox::new("attest-victim");
+    victim.ok(&["init"]);
+    victim.write("pkg.tgz", b"artifact bytes");
+    fs::copy(attacker.path("pkg.tgz.dsse.json"), victim.path("pkg.tgz.dsse.json")).unwrap();
+    let err = victim.fails(&["attest", "verify", "pkg.tgz.dsse.json", "pkg.tgz"]);
+    assert!(err.contains("no trusted key signed"), "{err}");
+}

@@ -1,6 +1,6 @@
 [package]
 name = "pqm"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 rust-version = "1.87"
 description = "Post-quantum package signing with a hash-based trust root: ML-DSA-87 signatures, an SLH-DSA-signed key log for rotation and revocation, ML-KEM-1024"
@@ -73,7 +73,7 @@ keyenc = ["std", "dep:argon2", "dep:chacha20poly1305"]
 # DSSE envelopes with ML-DSA-87 signatures (`pqm::dsse`), for in-toto / SLSA interop.
 dsse = ["std", "dep:serde", "dep:serde_json", "dep:base64"]
 # The `pqm` command-line tool.
-cli = ["std", "hybrid", "trust", "keyenc", "dep:serde", "dep:serde_json"]
+cli = ["std", "hybrid", "trust", "keyenc", "dsse", "dep:serde", "dep:serde_json"]
 
 [[bin]]
 name = "pqm"

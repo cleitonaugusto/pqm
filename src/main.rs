@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use pqm::dsa::SigningKey;
+use pqm::dsse;
 use pqm::rotation::{KeyId, RotatingSigningKey, ID_OVERHEAD};
 use pqm::trust::{Event, KeyLog, KeyStatus, RootKey, RootVerifyingKey, TrustState, ROOT_VK_BYTES};
 use pqm::witness::{self, Checkpoint, Policy};
@@ -547,6 +548,146 @@ fn cmd_verify(mut args: Vec<String>) -> Result<()> {
     Ok(())
 }
 
+/// The in-toto predicate type stamped on every `pqm attest` statement.
+const ATTEST_PREDICATE_TYPE: &str = "https://github.com/cleitonaugusto/pqm/attestation/v1";
+
+fn default_dsse_path(file: &Path) -> PathBuf {
+    let mut s = file.as_os_str().to_owned();
+    s.push(".dsse.json");
+    PathBuf::from(s)
+}
+
+/// `pqm attest <file>` — sign any artifact as a DSSE / in-toto attestation.
+///
+/// Emits a DSSE envelope (post-quantum ML-DSA-87 signature over an in-toto
+/// Statement) for an arbitrary file, so the same two-tier key log that protects
+/// pqm packages also covers artifacts from any other ecosystem: an npm tarball,
+/// a pip wheel, a .deb, a container image. The envelope is format-compatible
+/// with in-toto / SLSA tooling; the signatures are post-quantum.
+fn cmd_attest(mut args: Vec<String>) -> Result<()> {
+    if args.first().map(String::as_str) == Some("verify") {
+        args.remove(0);
+        return cmd_attest_verify(args);
+    }
+    let name = take_flag(&mut args, "--name")?;
+    let out = take_flag(&mut args, "--out")?;
+    let file = one_file(&args, "attest <file> [--name <name>] [--out <file.dsse.json>]")?;
+
+    let project = Project::open()?;
+    let lock = project.load()?;
+    let state = project.trust(&lock)?;
+    let key_id = state.active_key().ok_or("no active signing key: run `pqm rotate-key`")?;
+
+    let data = fs::read(&file).map_err(|e| format!("reading {}: {e}", file.display()))?;
+    let name = name.unwrap_or_else(|| {
+        file.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    });
+    if name.is_empty() || name.contains('\n') {
+        return Err("subject name must be non-empty and on one line".into());
+    }
+    let digest = sha3_hex(&data);
+    let size = data.len() as u64;
+
+    let predicate = serde_json::json!({
+        "builder": { "id": format!("pqm {}", pqm::VERSION) },
+        "size": size,
+        "signedAt": now(),
+    });
+    let statement =
+        dsse::in_toto_statement(&name, "sha3-256", &digest, ATTEST_PREDICATE_TYPE, predicate);
+
+    let key = project.signing_key(key_id)?;
+    let envelope = dsse::Envelope::sign(dsse::INTOTO_PAYLOAD_TYPE, &statement, key.signing_key());
+    let json = envelope.to_json();
+
+    let out_path = out.map(PathBuf::from).unwrap_or_else(|| default_dsse_path(&file));
+    fs::write(&out_path, json.as_bytes())
+        .map_err(|e| format!("writing {}: {e}", out_path.display()))?;
+
+    project.audit(
+        "attest",
+        &[("name", name.clone()), ("sha3", digest.clone()), ("key", key_id.0.to_string())],
+    )?;
+
+    println!("Attested {name}");
+    println!("  sha3-256   {digest}");
+    println!("  key        {} (ML-DSA-87)", key_id.0);
+    println!("  keyid      {}", dsse::keyid(&key.verifying_key()));
+    println!("  envelope   {} ({} bytes, DSSE / in-toto)", out_path.display(), json.len());
+    Ok(())
+}
+
+/// `pqm attest verify <envelope.json> [<file>]` — check a DSSE attestation
+/// against the trusted key log, and (if a file is given) against its digest.
+fn cmd_attest_verify(mut args: Vec<String>) -> Result<()> {
+    let bundle = take_flag(&mut args, "--trust")?;
+    let pinned = take_flag(&mut args, "--root")?;
+    let positional: Vec<PathBuf> =
+        args.iter().filter(|a| !a.starts_with('-')).map(PathBuf::from).collect();
+    let env_path = positional.first().ok_or(
+        "usage: pqm attest verify <envelope.json> [<file>] \
+         [--trust <bundle> --root <fingerprint>]",
+    )?;
+    let file = positional.get(1);
+
+    let json = fs::read_to_string(env_path)
+        .map_err(|e| format!("reading {}: {e}", env_path.display()))?;
+    let envelope = dsse::Envelope::from_json(&json).map_err(|e| e.to_string())?;
+
+    let state = match (bundle, pinned) {
+        (Some(b), Some(r)) => bundle_trust(Path::new(&b), &r)?,
+        (None, None) => {
+            let project = Project::open()?;
+            project.trust(&project.load()?)?
+        }
+        _ => return Err("--trust and --root must be given together".into()),
+    };
+
+    let matched = state
+        .keys()
+        .find(|(id, _)| state.verifying_key(*id).is_some_and(|vk| envelope.verify(vk)));
+    let (key_id, status) =
+        matched.ok_or("attestation REJECTED: no trusted key signed this envelope")?;
+    if matches!(status, KeyStatus::Revoked) {
+        return Err(format!("attestation REJECTED: signed by revoked key {}", key_id.0));
+    }
+
+    let stmt: serde_json::Value = serde_json::from_slice(&envelope.payload)
+        .map_err(|_| "envelope payload is not a JSON in-toto statement")?;
+    let subject = &stmt["subject"][0];
+    let name = subject["name"].as_str().unwrap_or("(unnamed)");
+    let (alg, claimed) = subject["digest"]
+        .as_object()
+        .and_then(|m| m.iter().next())
+        .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_owned()))
+        .ok_or("statement subject has no digest")?;
+
+    if let Some(f) = file {
+        let data = fs::read(f).map_err(|e| format!("reading {}: {e}", f.display()))?;
+        let actual = match alg.as_str() {
+            "sha3-256" => sha3_hex(&data),
+            other => return Err(format!("cannot recompute digest alg `{other}` (only sha3-256)")),
+        };
+        if actual != claimed {
+            return Err(format!(
+                "attestation REJECTED: {} does not match the attested digest",
+                f.display()
+            ));
+        }
+    }
+
+    println!("Verified attestation for {name}");
+    println!("  {alg}  {claimed}");
+    if file.is_some() {
+        println!("  file       matches attested digest");
+    }
+    println!("  key        {} (ML-DSA-87, {})", key_id.0, status_name(status));
+    println!("  key log    {} entries, head {}", state.entries().len(), short(&hex(&state.head())));
+    Ok(())
+}
+
 fn cmd_install(mut args: Vec<String>) -> Result<()> {
     let (file, data, packet) = read_signed(&mut args, "install <file> [--sig <file.pqmsig>]")?;
     let project = Project::open()?;
@@ -1061,6 +1202,14 @@ INSTALLER:
                                            Also require fresh witness cosignatures
                                            on the current key log head
 
+ATTEST (any ecosystem: npm, pip, .deb, containers):
+    attest <file> [--name <name>] [--out <file.dsse.json>]
+                                           Sign any artifact as a DSSE / in-toto
+                                           attestation (post-quantum ML-DSA-87)
+    attest verify <envelope.json> [<file>] [--trust <bundle> --root <fp>]
+                                           Check the attestation against the key log,
+                                           and the file against its attested digest
+
 WITNESS:
     witness keygen <dir>                   Create an ML-DSA-87 witness key
     witness cosign --key K --trust B --root FP --out C [--state S]
@@ -1090,6 +1239,7 @@ fn main() -> ExitCode {
         "init" => cmd_init(),
         "publish" => cmd_publish(args),
         "verify" => cmd_verify(args),
+        "attest" => cmd_attest(args),
         "install" => cmd_install(args),
         "rotate-key" => cmd_rotate_key(args),
         "export-trust" => cmd_export_trust(args),

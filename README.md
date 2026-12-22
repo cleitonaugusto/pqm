@@ -146,6 +146,8 @@ error: verification FAILED for app.tgz: signed by revoked key 1
 | `pqm publish <file> [--name N]` | Signs `{name, SHA3-256, size}`; writes `<file>.pqmsig` |
 | `pqm verify <file> [--trust B --root FP]` | Checks key status, signature and digest, in a project or anywhere |
 | `pqm install <file>` | Verifies, then stores the file in the content-addressed store |
+| `pqm attest <file> [--name N]` | Signs any artifact as a DSSE / in-toto envelope (`<file>.dsse.json`) |
+| `pqm attest verify <env.json> [<file>]` | Checks the envelope against the key log, and the file against its digest |
 | `pqm rotate-key [--revoke ID]` | Root-signs a new key (old one retired), or a revocation |
 | `pqm export-trust <out>` | Writes the root public key + key log for installers |
 | `pqm keys` / `pqm log` | Key status / the full hash-chained history |
@@ -155,6 +157,38 @@ error: verification FAILED for app.tgz: signed by revoked key 1
 | `pqm witness cosign --key K --trust B --root FP --out C` | Checks the log extends the last one this witness saw, then cosigns its head |
 
 Every failed check exits non-zero, so the commands can gate CI.
+
+## Attesting packages from any ecosystem
+
+PQM signs any artifact by its digest, so the same root-signed key log that protects a
+PQM package can vouch for a tarball from npm, a wheel from pip, a `.deb`, or a container
+image. `pqm attest` wraps the signature in a DSSE / in-toto envelope — the format in-toto
+and SLSA tooling already read — except the signature is ML-DSA-87, not a classical one.
+
+```console
+# Grab a real package from another ecosystem
+$ npm pack express
+express-4.21.2.tgz
+
+# Sign it; the envelope is a standalone DSSE / in-toto Statement
+$ pqm attest express-4.21.2.tgz --name express@4.21.2
+Attested express@4.21.2
+  sha3-256   2126bb9787050312bcb73f9b3b9005251c9d150065f80b289a43f86a251b18ea
+  key        1 (ML-DSA-87)
+  keyid      f4eaabdaeb0957dd36b5a0e5cbb6fc510aa62698ff63820294282d436ec62769
+  envelope   express-4.21.2.tgz.dsse.json (6752 bytes, DSSE / in-toto)
+
+# Anyone with the envelope and the file can check both at once
+$ pqm attest verify express-4.21.2.tgz.dsse.json express-4.21.2.tgz
+Verified attestation for express@4.21.2
+  sha3-256  2126bb9787050312bcb73f9b3b9005251c9d150065f80b289a43f86a251b18ea
+  file       matches attested digest
+  key        1 (ML-DSA-87, active)
+```
+
+A tampered file, a tampered signature, or an envelope signed by a key outside the trusted
+log is rejected with a non-zero exit. PQM sits beside npm, cargo or pip — it doesn't
+replace them, and it isn't a plugin for any of them; it signs the bytes they ship.
 
 ## Witnesses
 

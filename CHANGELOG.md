@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.9.0] - 2026-12-22
+
+### Added
+
+- **`pqm attest` — sign any artifact as a DSSE / in-toto attestation from the command
+  line.** The `dsse` module shipped in 0.8.0 as a library; this exposes it in the CLI so
+  the same root-signed, hash-chained key log that protects PQM packages can vouch for an
+  artifact from any other ecosystem — an npm tarball, a pip wheel, a `.deb`, a container
+  image. `pqm attest <file> [--name N] [--out F]` writes a standalone DSSE envelope
+  (`<file>.dsse.json`) carrying an in-toto Statement (v1) over the file's SHA3-256 digest,
+  signed with the active ML-DSA-87 operational key. `pqm attest verify <envelope> [<file>]`
+  checks the envelope against the trusted key log (rejecting a signature from a key outside
+  the log, or a revoked one) and, when a file is given, that its digest matches the one
+  attested. Works inside a project or anywhere with `--trust <bundle> --root <fingerprint>`.
+  The `cli` feature now enables `dsse`.
+
 ## [0.8.0] - 2026-12-21
 
 ### Added
