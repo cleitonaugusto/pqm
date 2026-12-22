@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.9.1] - 2026-12-22
+
+### Changed
+
+- Enable the `zeroize` feature on the `ml-dsa` and `slh-dsa` dependencies, so the
+  in-memory ML-DSA-87 and SLH-DSA key material is wiped on drop. Defense in depth:
+  the signing-key seed was already encrypted at rest (`keyenc`), and this clears the
+  expanded key from RAM when it is dropped. No API or wire-format change.
+
 ## [0.9.0] - 2026-12-22
 
 ### Added
