@@ -1,0 +1,58 @@
+name: attest action
+
+# Proves the pqm-attest composite action end to end, against the pqm built from
+# this checkout (not the crates.io release): init a throwaway project, attest an
+# artifact through the action, then verify the envelope it produced.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/actions/pqm-attest/**'
+      - '.github/workflows/attest-action.yml'
+      - 'src/**'
+      - 'Cargo.*'
+  pull_request:
+    paths:
+      - '.github/actions/pqm-attest/**'
+      - '.github/workflows/attest-action.yml'
+      - 'src/**'
+      - 'Cargo.*'
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Install the pqm from THIS checkout so the action exercises current code.
+      # The action finds it on PATH and skips the crates.io install.
+      - name: Install pqm from source
+        run: cargo install --path . --locked
+
+      - name: Create a throwaway project and an artifact
+        run: |
+          pqm init
+          printf 'pretend this is an npm tarball\n' > artifact.tgz
+
+      - name: Attest the artifact through the action
+        id: attest
+        uses: ./.github/actions/pqm-attest
+        with:
+          files: artifact.tgz
+          name: artifact@selftest
+
+      - name: Verify the attestation
+        run: |
+          echo "envelopes: ${{ steps.attest.outputs.envelopes }}"
+          pqm attest verify artifact.tgz.dsse.json artifact.tgz
+
+      - name: A tampered artifact must be rejected
+        run: |
+          printf 'pretend this is an npm tarball\nplus a backdoor\n' > artifact.tgz
+          if pqm attest verify artifact.tgz.dsse.json artifact.tgz; then
+            echo "::error::tampered artifact was accepted" >&2
+            exit 1
+          fi
+          echo "tampered artifact correctly rejected"

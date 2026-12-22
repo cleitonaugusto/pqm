@@ -1,0 +1,53 @@
+# Example: sign your release artifacts with post-quantum attestations when a
+# GitHub release is published. Copy this into .github/workflows/ in your own repo
+# and adjust the build step and the file globs.
+#
+# One-time setup (see docs/github-action.md for the full walk-through):
+#   1. `pqm init` locally, then keep .pqm/keys/root.key OFFLINE (never commit it).
+#   2. Encrypt the operational signing key at rest with a passphrase, then store:
+#        - secret PQM_SIGNING_KEY  = base64 of .pqm/keys/signing-1.key
+#        - secret PQM_PASSPHRASE   = the passphrase that unlocks it
+#   3. Commit the PUBLIC trust material so the key log travels with the repo:
+#        .pqm/pqm.lock, .pqm/keylog, .pqm/keys/root.pub
+
+name: Sign release with pqm
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write   # needed to upload the attestations to the release
+
+jobs:
+  attest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4            # brings the committed .pqm/ key log
+      - uses: dtolnay/rust-toolchain@stable  # provides cargo for `cargo install pqm`
+
+      - name: Restore the signing key from a secret
+        env:
+          SIGNING_KEY_B64: ${{ secrets.PQM_SIGNING_KEY }}
+        run: |
+          mkdir -p .pqm/keys
+          printf '%s' "$SIGNING_KEY_B64" | base64 -d > .pqm/keys/signing-1.key
+          chmod 600 .pqm/keys/signing-1.key
+
+      - name: Build release artifacts
+        run: |
+          # Replace this with your real build. The point is to end up with the
+          # files you want to attest in the working directory.
+          echo "your built artifact" > app.tgz
+
+      - name: Attest the artifacts
+        id: attest
+        uses: cleitonaugusto/pqm/.github/actions/pqm-attest@v0.9.0
+        with:
+          files: 'app.tgz'
+          passphrase: ${{ secrets.PQM_PASSPHRASE }}
+
+      - name: Attach the attestations to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" ${{ steps.attest.outputs.envelopes }}

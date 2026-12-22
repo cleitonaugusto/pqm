@@ -190,6 +190,18 @@ A tampered file, a tampered signature, or an envelope signed by a key outside th
 log is rejected with a non-zero exit. PQM sits beside npm, cargo or pip — it doesn't
 replace them, and it isn't a plugin for any of them; it signs the bytes they ship.
 
+To attest release artifacts straight from CI, there's a GitHub Action:
+
+```yaml
+- uses: cleitonaugusto/pqm/.github/actions/pqm-attest@v0.9.0
+  with:
+    files: 'dist/*.tgz'
+    passphrase: ${{ secrets.PQM_PASSPHRASE }}
+```
+
+Setup, key handling and how consumers verify are in [docs/github-action.md](docs/github-action.md);
+a copy-paste workflow is in [examples/github/sign-release.yml](examples/github/sign-release.yml).
+
 ## Witnesses
 
 A replayed old bundle is still validly signed, so on its own it can hide a revocation

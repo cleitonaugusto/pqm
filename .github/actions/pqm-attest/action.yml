@@ -1,0 +1,84 @@
+name: 'pqm attest'
+description: 'Sign build artifacts with post-quantum DSSE / in-toto attestations (ML-DSA-87) using pqm'
+author: 'Cleiton Augusto Correa Bezerra'
+branding:
+  icon: 'shield'
+  color: 'green'
+
+inputs:
+  files:
+    description: 'Space- or newline-separated list of files or globs to attest.'
+    required: true
+  name:
+    description: 'Optional subject name applied to every attestation (defaults to each file name).'
+    required: false
+    default: ''
+  pqm-version:
+    description: 'Version of pqm to install from crates.io. Empty installs the latest. Ignored if pqm is already on PATH.'
+    required: false
+    default: ''
+  passphrase:
+    description: 'Passphrase that unlocks the encrypted signing key (pass it from a secret). Sets PQM_PASSPHRASE for the run.'
+    required: false
+    default: ''
+
+outputs:
+  envelopes:
+    description: 'Space-separated list of the .dsse.json envelope files produced.'
+    value: ${{ steps.attest.outputs.envelopes }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Install pqm
+      shell: bash
+      env:
+        PQM_VERSION: ${{ inputs.pqm-version }}
+      run: |
+        set -euo pipefail
+        if command -v pqm >/dev/null 2>&1; then
+          echo "pqm already on PATH: $(pqm --version)"
+          exit 0
+        fi
+        if ! command -v cargo >/dev/null 2>&1; then
+          echo "::error::cargo not found. Add a Rust toolchain step (e.g. dtolnay/rust-toolchain) before this action, or put pqm on PATH." >&2
+          exit 1
+        fi
+        if [ -n "$PQM_VERSION" ]; then
+          cargo install pqm --version "$PQM_VERSION" --locked
+        else
+          cargo install pqm --locked
+        fi
+
+    - name: Attest
+      id: attest
+      shell: bash
+      env:
+        PQM_PASSPHRASE: ${{ inputs.passphrase }}
+        PQM_FILES: ${{ inputs.files }}
+        PQM_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        if [ ! -d .pqm ]; then
+          echo "::error::no .pqm/ project in the working directory. Run 'pqm init' (or restore your committed key log + signing key) before this action." >&2
+          exit 1
+        fi
+        envelopes=""
+        # $PQM_FILES is intentionally unquoted so globs expand; the workflow author controls it.
+        for pattern in $PQM_FILES; do
+          for f in $pattern; do
+            [ -f "$f" ] || continue
+            if [ -n "$PQM_NAME" ]; then
+              pqm attest "$f" --name "$PQM_NAME"
+            else
+              pqm attest "$f"
+            fi
+            envelopes="$envelopes $f.dsse.json"
+          done
+        done
+        if [ -z "$envelopes" ]; then
+          echo "::error::no files matched '$PQM_FILES' — nothing was attested." >&2
+          exit 1
+        fi
+        echo "envelopes=${envelopes# }" >> "$GITHUB_OUTPUT"
+        echo "Attested:$envelopes"
