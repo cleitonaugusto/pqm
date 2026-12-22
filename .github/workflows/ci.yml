@@ -46,6 +46,8 @@ jobs:
         run: cargo test --lib --no-default-features --features std,ed25519
       - name: std + keyenc
         run: cargo test --lib --no-default-features --features std,keyenc
+      - name: std + dsse
+        run: cargo test --lib --no-default-features --features dsse
 
   lint:
     runs-on: ubuntu-latest

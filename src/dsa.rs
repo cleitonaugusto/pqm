@@ -164,6 +164,20 @@ impl SigningKey {
         packet.extend_from_slice(encoded.as_ref());
         packet
     }
+
+    /// Signs `msg` with ML-DSA-87 and returns the raw 4627-byte signature, with
+    /// no nonce and no packet framing.
+    ///
+    /// Use this when an envelope format defines its own canonical message to sign
+    /// (for example the DSSE pre-authentication encoding in [`crate::dsse`]).
+    /// For package distribution prefer [`sign`](Self::sign), whose anti-replay
+    /// nonce the plain signature here does not carry.
+    pub fn sign_raw(&self, msg: &[u8]) -> Vec<u8> {
+        let sig: ml_dsa::Signature<MlDsa87> = self.0.sign(msg);
+        let encoded: EncodedSignature<MlDsa87> = sig.encode();
+        let bytes: &[u8] = encoded.as_ref();
+        bytes.to_vec()
+    }
 }
 
 /// ML-DSA-87 verifying key (installer side — public, distribute freely).
@@ -230,6 +244,19 @@ impl VerifyingKey {
         }
 
         Some((&packet[..nonce_start], nonce))
+    }
+
+    /// Verifies a raw ML-DSA-87 signature (as produced by [`SigningKey::sign_raw`])
+    /// over `msg`. Returns `false` on any failure: wrong length, malformed
+    /// signature, or a signature that does not match this key.
+    pub fn verify_raw(&self, msg: &[u8], sig: &[u8]) -> bool {
+        let Ok(encoded) = EncodedSignature::<MlDsa87>::try_from(sig) else {
+            return false;
+        };
+        let Some(sig) = ml_dsa::Signature::<MlDsa87>::decode(&encoded) else {
+            return false;
+        };
+        self.0.verify(msg, &sig).is_ok()
     }
 }
 

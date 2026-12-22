@@ -52,6 +52,7 @@ As of December 2026, from each project's public documentation:
 | Classical co-signature (Ed25519) | ✓ dual ML-DSA-87 + Ed25519 | ✓ (classical only today) | ✓ | ✓ (classical only) |
 | Secret keys encrypted at rest | ✓ Argon2id + XChaCha20-Poly1305 (opt-in) | keyless / KMS | ✓ Argon2id + XChaCha20 | ✓ |
 | Keys in hardware (HSM / TPM2) | ✓ PKCS#11 and TPM2 backends | via KMS | ✗ | ✗ |
+| in-toto / SLSA attestations (DSSE) | ✓ DSSE envelopes with ML-DSA-87 | ✓ DSSE (classical) | ✗ | ✗ |
 | `no_std` library | ✓ | ✗ | not documented | ✗ |
 
 Sigstore is the right answer for keyless, identity-based signing and will matter more as
@@ -226,6 +227,7 @@ assert!(state.registry().verify(&packet, 0).is_some());
 | `cosign` | `CoSigningKey`: dual ML-DSA-87 + Ed25519 package co-signatures (feature `ed25519`) |
 | `hsm` | `Pkcs11Signer` and `Tpm2Signer`: keep the ML-DSA-87 seed in hardware (features `pkcs11`, `tpm2`) |
 | `keyenc` | `seal`/`open`: passphrase-encrypted secret keys at rest, Argon2id + XChaCha20-Poly1305 (feature `keyenc`) |
+| `dsse` | `Envelope`: DSSE envelopes with ML-DSA-87 signatures, plus `in_toto_statement`, for in-toto / SLSA interop (feature `dsse`) |
 
 | Feature | Default | Enables |
 |---|---|---|
@@ -237,6 +239,7 @@ assert!(state.registry().verify(&packet, 0).is_some());
 | `tpm2` | ✗ | `pqm::hsm::Tpm2Signer` (RPi5, Jetson, any TPM2) via `tss-esapi` |
 | `ed25519` | ✗ | `pqm::cosign` dual ML-DSA-87 + Ed25519 co-signatures via `ed25519-dalek` |
 | `keyenc` | ✗ | `pqm::keyenc` passphrase-encrypted keys at rest via `argon2` + `chacha20poly1305` (folded into `cli`) |
+| `dsse` | ✗ | `pqm::dsse` DSSE / in-toto envelopes with ML-DSA-87 signatures via `serde` + `base64` |
 
 `--no-default-features` gives a `no_std + alloc` library (with or without `trust`).
 The `pqm` CLI reads `PQM_PASSPHRASE`: set it and keys are encrypted at rest and

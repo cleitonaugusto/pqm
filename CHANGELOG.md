@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] - 2026-12-21
+
+### Added
+
+- **DSSE envelopes with ML-DSA-87 signatures** (`dsse` module, `dsse` feature). Wraps
+  PQM's post-quantum signatures in the [DSSE](https://github.com/secure-systems-lab/dsse)
+  format that in-toto and SLSA provenance tooling speak, so a signed attestation is a
+  drop-in for the ecosystem's verifiers — but the signature is ML-DSA-87 (FIPS 204)
+  rather than a classical one. `Envelope::sign`/`verify` sign over the DSSE
+  pre-authentication encoding (so the `payloadType` is authenticated with the payload),
+  `add_signature` supports multiple signers, and `to_json`/`from_json` read and write the
+  canonical DSSE JSON. `dsse::in_toto_statement` builds an in-toto Statement (v1) payload,
+  and `dsse::keyid` derives a DSSE key id (SHA3-256 of the verifying key). New building
+  blocks `dsa::SigningKey::sign_raw` and `dsa::VerifyingKey::verify_raw` sign and verify
+  arbitrary bytes without PQM's packet framing.
+
 ## [0.7.0] - 2026-12-21
 
 ### Added

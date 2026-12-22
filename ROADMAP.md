@@ -5,6 +5,14 @@ no classical algorithm: packages signed with ML-DSA-87, signing keys
 certified and revoked by an SLH-DSA (hash-based) root, and installers that
 need nothing but the root's fingerprint.
 
+## Done (0.8)
+
+- DSSE / in-toto envelopes (`dsse` module, feature `dsse`): wrap ML-DSA-87 signatures in
+  the DSSE envelope format so in-toto / SLSA provenance tooling can carry a post-quantum
+  signature. `Envelope::sign` / `verify` sign over the DSSE pre-authentication encoding,
+  `add_signature` allows multiple signers, `to_json` / `from_json` are the canonical DSSE
+  JSON, and `in_toto_statement` builds an in-toto Statement payload.
+
 ## Done (0.7)
 
 - Encrypted keys at rest (`keyenc` module, feature `keyenc`): secret key seeds are
@@ -45,8 +53,8 @@ need nothing but the root's fingerprint.
 | Item | Why |
 |---|---|
 | `pqm-hybrid-v2` (X-Wing-style combiner) | Binds ciphertext and public keys into the shared secret. |
-| DSSE / in-toto envelope | Interoperate with SLSA provenance tooling. |
 | Key-age policies | Enforce maximum signing-key age and minimum release age. |
+| `pqm dsse` CLI subcommand | Produce and verify envelopes from the command line (library-only in 0.8). |
 
 ## Not planned
 
