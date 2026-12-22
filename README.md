@@ -15,6 +15,13 @@ signature algorithm solves half the problem. The other half is how installers le
 which keys to trust, how keys rotate, and how a compromised key gets revoked, all
 without a classical algorithm anywhere in the chain.
 
+**What it does, quantum aside.** A publisher signs each release; an installer checks that
+the artifact it is about to install is exactly what the publisher released. That catches a
+tampered or substituted package — the supply-chain attack class already hitting registries
+like npm today — and PQM signs any artifact (a tarball, a wheel, a binary), so it sits
+beside cargo, npm or pip rather than replacing them. The post-quantum part is what keeps
+that guarantee standing for the years a package signature has to last.
+
 **Why now.** In December 2026 US agencies and AI labs disclosed newly found weaknesses in
 some classical cryptography in use and called for a faster move to post-quantum algorithms
 ([joint statement](https://www.anthropic.com/news/joint-statement-cryptography)). PQM's root
