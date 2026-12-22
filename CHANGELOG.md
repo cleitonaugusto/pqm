@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-21
+
+### Added
+
+- **Encrypted secret keys at rest** (`keyenc` module, `keyenc` feature). Secret key
+  seeds can now be sealed with a passphrase instead of relying on `0600` alone:
+  `keyenc::seal`/`open` stretch the passphrase with **Argon2id** (memory-hard) and
+  seal the seed with **XChaCha20-Poly1305**, storing the KDF parameters, salt and
+  nonce in a self-describing `PQMK1` header that is authenticated as additional data.
+  Wired into the key types — `dsa::SigningKey::{save_encrypted, load_encrypted}` and
+  `kem::KemKeyPair::{save_encrypted, load_decapsulation_key_encrypted}` — and into the
+  CLI: set `PQM_PASSPHRASE` and `pqm init`, `pqm publish`, `pqm rotate-key` and
+  `pqm witness keygen/cosign` encrypt and transparently decrypt the key file. Plain
+  seed files still load unchanged, so existing projects keep working.
+
 ## [0.6.0] - 2026-12-21
 
 ### Added

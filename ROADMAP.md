@@ -5,6 +5,13 @@ no classical algorithm: packages signed with ML-DSA-87, signing keys
 certified and revoked by an SLH-DSA (hash-based) root, and installers that
 need nothing but the root's fingerprint.
 
+## Done (0.7)
+
+- Encrypted keys at rest (`keyenc` module, feature `keyenc`): secret key seeds are
+  sealed with a passphrase (Argon2id + XChaCha20-Poly1305) instead of relying on file
+  permissions alone. `dsa::SigningKey` and `kem::KemKeyPair` gain `save_encrypted` /
+  `load_encrypted`; the CLI encrypts and transparently decrypts via `PQM_PASSPHRASE`.
+
 ## Done (0.6)
 
 - Ed25519 co-signatures (`cosign` module, feature `ed25519`): `CoSigningKey` signs a
@@ -38,7 +45,6 @@ need nothing but the root's fingerprint.
 | Item | Why |
 |---|---|
 | `pqm-hybrid-v2` (X-Wing-style combiner) | Binds ciphertext and public keys into the shared secret. |
-| Encrypted keys at rest | Today secret keys are protected only by file permissions (0600). |
 | DSSE / in-toto envelope | Interoperate with SLSA provenance tooling. |
 | Key-age policies | Enforce maximum signing-key age and minimum release age. |
 

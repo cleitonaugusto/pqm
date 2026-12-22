@@ -172,16 +172,47 @@ impl Project {
     }
 
     fn signing_key(&self, id: KeyId) -> Result<RotatingSigningKey> {
-        let sk = SigningKey::load(path_str(&self.sk_path(id.0))?)
+        let path = self.sk_path(id.0);
+        let sk = load_signing_key(path_str(&path)?)
             .map_err(|e| format!("loading signing key {}: {e}", id.0))?;
         Ok(RotatingSigningKey::from_signing_key(id, sk))
     }
 
-    /// Creates an ML-DSA-87 operational key and stores its seed.
+    /// Creates an ML-DSA-87 operational key and stores its seed. When
+    /// `PQM_PASSPHRASE` is set, the seed is encrypted at rest (see `load_signing_key`).
     fn new_operational_key(&self, id: u32) -> Result<pqm::dsa::VerifyingKey> {
         let sk = SigningKey::generate();
-        sk.save(path_str(&self.sk_path(id))?).map_err(|e| e.to_string())?;
+        let path = self.sk_path(id);
+        let path = path_str(&path)?;
+        match key_passphrase() {
+            Some(pass) => sk.save_encrypted(path, pass.as_bytes()).map_err(|e| e.to_string())?,
+            None => sk.save(path).map_err(|e| e.to_string())?,
+        }
         Ok(sk.verifying_key())
+    }
+}
+
+/// The passphrase used to encrypt signing-key seeds at rest, from `$PQM_PASSPHRASE`.
+/// Returns `None` when unset or empty, in which case keys are stored in the clear
+/// (still `0600`), as before.
+fn key_passphrase() -> Option<String> {
+    match std::env::var("PQM_PASSPHRASE") {
+        Ok(p) if !p.is_empty() => Some(p),
+        _ => None,
+    }
+}
+
+/// Loads a signing key, transparently decrypting it when the file is a `keyenc`
+/// blob (magic `PQMK1`). An encrypted file needs `$PQM_PASSPHRASE`; a plain
+/// `0600` seed file loads as before so existing projects keep working.
+fn load_signing_key(path: &str) -> Result<SigningKey> {
+    let head = std::fs::read(path).map_err(|e| e.to_string())?;
+    if head.len() >= 5 && &head[0..5] == b"PQMK1" {
+        let pass = key_passphrase()
+            .ok_or("signing key is encrypted; set PQM_PASSPHRASE to unlock it")?;
+        SigningKey::load_encrypted(path, pass.as_bytes()).map_err(|e| e.to_string())
+    } else {
+        SigningKey::load(path).map_err(|e| e.to_string())
     }
 }
 
@@ -714,7 +745,14 @@ fn witness_keygen(args: Vec<String>) -> Result<()> {
     fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     let sk = SigningKey::generate();
     let vk = sk.verifying_key();
-    write_secret(&dir.join("witness.key"), &sk.to_seed_bytes())?;
+    let seed = sk.to_seed_bytes();
+    match key_passphrase() {
+        Some(pass) => {
+            let blob = pqm::keyenc::seal(&seed, pass.as_bytes()).map_err(|e| e.to_string())?;
+            write_secret(&dir.join("witness.key"), &blob)?;
+        }
+        None => write_secret(&dir.join("witness.key"), &seed)?,
+    }
     write_atomic(&dir.join("witness.pub"), &vk.to_bytes())?;
     println!("Created ML-DSA-87 witness key in {}", dir.display());
     println!("  fingerprint {}", hex(&witness::fingerprint(&vk)));
@@ -756,8 +794,16 @@ fn witness_cosign(mut args: Vec<String>) -> Result<()> {
         return Err(format!("usage: pqm {usage}"));
     }
 
-    let seed = fs::read(&key).map_err(|e| format!("reading {key}: {e}"))?;
-    let sk = SigningKey::from_seed_bytes(&seed).map_err(|_| format!("{key} is not a witness key"))?;
+    let raw = fs::read(&key).map_err(|e| format!("reading {key}: {e}"))?;
+    let sk = if raw.len() >= 5 && &raw[0..5] == b"PQMK1" {
+        let pass = key_passphrase()
+            .ok_or_else(|| format!("{key} is encrypted; set PQM_PASSPHRASE to unlock it"))?;
+        let seed = pqm::keyenc::open(&raw, pass.as_bytes())
+            .map_err(|_| format!("{key} could not be decrypted (wrong passphrase?)"))?;
+        SigningKey::from_seed_bytes(&seed).map_err(|_| format!("{key} is not a witness key"))?
+    } else {
+        SigningKey::from_seed_bytes(&raw).map_err(|_| format!("{key} is not a witness key"))?
+    };
     let fp = parse_fingerprint(&root)?;
     let state = bundle_trust(Path::new(&bundle), &root)?;
     let size = state.entries().len() as u64;

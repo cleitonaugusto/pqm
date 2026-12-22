@@ -121,6 +121,30 @@ impl SigningKey {
         write_secret_file(path, &seed[..]).map_err(Error::Io)
     }
 
+    /// Saves the signing key seed **encrypted** under `passphrase` (feature `keyenc`).
+    ///
+    /// Unlike [`save`](Self::save), which relies on `0600` alone, the file written
+    /// here (also `0600`) reveals nothing without the passphrase: the seed is sealed
+    /// with Argon2id + XChaCha20-Poly1305 (see [`crate::keyenc`]). Load it back with
+    /// [`load_encrypted`](Self::load_encrypted).
+    #[cfg(feature = "keyenc")]
+    pub fn save_encrypted(&self, path: &str, passphrase: &[u8]) -> Result<(), Error> {
+        let seed = self.0.to_seed();
+        let blob = crate::keyenc::seal(&seed[..], passphrase).map_err(|_| Error::InvalidKey)?;
+        write_secret_file(path, &blob).map_err(Error::Io)
+    }
+
+    /// Loads a signing key from a file written by [`save_encrypted`](Self::save_encrypted)
+    /// (feature `keyenc`). A wrong passphrase or any tampering fails with
+    /// [`Error::InvalidKey`]; it never returns a key derived from unauthenticated bytes.
+    #[cfg(feature = "keyenc")]
+    pub fn load_encrypted(path: &str, passphrase: &[u8]) -> Result<Self, Error> {
+        let blob = std::fs::read(path).map_err(Error::Io)?;
+        let seed_bytes = crate::keyenc::open(&blob, passphrase).map_err(|_| Error::InvalidKey)?;
+        let seed = ml_dsa::Seed::try_from(seed_bytes.as_slice()).map_err(|_| Error::InvalidKey)?;
+        Ok(Self(ml_dsa::SigningKey::<MlDsa87>::from_seed(&seed)))
+    }
+
     /// Returns the corresponding verifying key (safe to distribute to installers).
     pub fn verifying_key(&self) -> VerifyingKey {
         VerifyingKey(self.0.verifying_key())

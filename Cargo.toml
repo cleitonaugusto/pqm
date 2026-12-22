@@ -1,6 +1,6 @@
 [package]
 name = "pqm"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 rust-version = "1.87"
 description = "Post-quantum package signing with a hash-based trust root: ML-DSA-87 signatures, an SLH-DSA-signed key log for rotation and revocation, ML-KEM-1024"
@@ -18,7 +18,7 @@ categories = ["cryptography", "command-line-utilities", "no-std"]
 # because tss-esapi needs libtss2 headers, which the docs.rs builder lacks; its
 # API is covered by the pkcs11 twin and the README.
 [package.metadata.docs.rs]
-features = ["std", "hybrid", "trust", "cli", "pkcs11"]
+features = ["std", "hybrid", "trust", "cli", "pkcs11", "keyenc"]
 
 [dependencies]
 # Post-quantum cryptography — NIST FIPS 203/204
@@ -47,6 +47,10 @@ cryptoki = { version = "0.12", optional = true }
 tss-esapi = { version = "7.7", optional = true }
 ed25519-dalek = { version = "2", optional = true }
 
+# Passphrase-encrypted secret keys at rest (feature "keyenc")
+argon2 = { version = "0.5", optional = true }
+chacha20poly1305 = { version = "0.10", optional = true }
+
 [features]
 default = ["std", "hybrid", "trust", "cli"]
 # OS CSPRNG, file I/O for keys. Without it the crate is no_std + alloc.
@@ -61,8 +65,10 @@ pkcs11 = ["std", "dep:cryptoki"]
 tpm2 = ["std", "dep:tss-esapi"]
 # Ed25519 classical co-signatures for defense in depth (`pqm::cosign`).
 ed25519 = ["dep:ed25519-dalek"]
+# Passphrase-encrypted secret keys at rest (`pqm::keyenc`): Argon2id + XChaCha20-Poly1305.
+keyenc = ["std", "dep:argon2", "dep:chacha20poly1305"]
 # The `pqm` command-line tool.
-cli = ["std", "hybrid", "trust", "dep:serde", "dep:serde_json"]
+cli = ["std", "hybrid", "trust", "keyenc", "dep:serde", "dep:serde_json"]
 
 [[bin]]
 name = "pqm"
@@ -73,6 +79,10 @@ required-features = ["cli"]
 [[test]]
 name = "cli"
 required-features = ["cli"]
+
+[[test]]
+name = "keyenc_files"
+required-features = ["keyenc"]
 
 # SLH-DSA and SHA-3 are very slow unoptimised; keep debug builds and tests usable.
 # (pqm itself too: the generic SLH-DSA code is monomorphised inside this crate.)

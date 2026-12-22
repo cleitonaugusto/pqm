@@ -50,7 +50,7 @@ As of December 2026, from each project's public documentation:
 | Verify with only a pinned fingerprint, offline | ✓ | needs online roots / TUF | ✓ single key | ✓ single key |
 | Protection against replayed (frozen) trust data | ✓ post-quantum witness cosignatures | ✓ TUF timestamps (classical) | ✗ | ✗ |
 | Classical co-signature (Ed25519) | ✓ dual ML-DSA-87 + Ed25519 | ✓ (classical only today) | ✓ | ✓ (classical only) |
-| Secret keys encrypted at rest | ✗ (file permissions) | keyless / KMS | ✓ Argon2id + XChaCha20 | ✓ |
+| Secret keys encrypted at rest | ✓ Argon2id + XChaCha20-Poly1305 (opt-in) | keyless / KMS | ✓ Argon2id + XChaCha20 | ✓ |
 | Keys in hardware (HSM / TPM2) | ✓ PKCS#11 and TPM2 backends | via KMS | ✗ | ✗ |
 | `no_std` library | ✓ | ✗ | not documented | ✗ |
 
@@ -225,6 +225,7 @@ assert!(state.registry().verify(&packet, 0).is_some());
 | `signer` | `Signer` trait, implemented by the in-memory and hardware signers |
 | `cosign` | `CoSigningKey`: dual ML-DSA-87 + Ed25519 package co-signatures (feature `ed25519`) |
 | `hsm` | `Pkcs11Signer` and `Tpm2Signer`: keep the ML-DSA-87 seed in hardware (features `pkcs11`, `tpm2`) |
+| `keyenc` | `seal`/`open`: passphrase-encrypted secret keys at rest, Argon2id + XChaCha20-Poly1305 (feature `keyenc`) |
 
 | Feature | Default | Enables |
 |---|---|---|
@@ -235,8 +236,11 @@ assert!(state.registry().verify(&packet, 0).is_some());
 | `pkcs11` | ✗ | `pqm::hsm::Pkcs11Signer` (SoftHSM2, YubiHSM2, Luna, CloudHSM) via `cryptoki` |
 | `tpm2` | ✗ | `pqm::hsm::Tpm2Signer` (RPi5, Jetson, any TPM2) via `tss-esapi` |
 | `ed25519` | ✗ | `pqm::cosign` dual ML-DSA-87 + Ed25519 co-signatures via `ed25519-dalek` |
+| `keyenc` | ✗ | `pqm::keyenc` passphrase-encrypted keys at rest via `argon2` + `chacha20poly1305` (folded into `cli`) |
 
 `--no-default-features` gives a `no_std + alloc` library (with or without `trust`).
+The `pqm` CLI reads `PQM_PASSPHRASE`: set it and keys are encrypted at rest and
+decrypted transparently; leave it unset and keys are stored as before (`0600`).
 Supply a hardware RNG through the `*_from_rng` / `*_with_rng` functions.
 
 ## Dual co-signatures (Ed25519)

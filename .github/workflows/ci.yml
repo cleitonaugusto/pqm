@@ -44,6 +44,8 @@ jobs:
         run: cargo test --lib --no-default-features --features std,trust
       - name: std + ed25519
         run: cargo test --lib --no-default-features --features std,ed25519
+      - name: std + keyenc
+        run: cargo test --lib --no-default-features --features std,keyenc
 
   lint:
     runs-on: ubuntu-latest

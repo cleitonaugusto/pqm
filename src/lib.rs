@@ -37,6 +37,7 @@
 //! | `pkcs11` | no | `hsm::Pkcs11Signer`: keep the ML-DSA-87 seed in a PKCS#11 HSM |
 //! | `tpm2` | no | `hsm::Tpm2Signer`: keep the ML-DSA-87 seed in a TPM2 NV index |
 //! | `ed25519` | no | `cosign::CoSigningKey`: dual ML-DSA-87 + Ed25519 co-signatures |
+//! | `keyenc` | no | `keyenc`: passphrase-encrypted secret keys at rest (Argon2id + XChaCha20-Poly1305) |
 //!
 //! With `--no-default-features` the crate is `no_std + alloc`: bring your own
 //! RNG through the `*_from_rng` / `*_with_rng` constructors.
@@ -128,6 +129,8 @@ pub mod rotation;
 pub mod signer;
 #[cfg(feature = "ed25519")]
 pub mod cosign;
+#[cfg(feature = "keyenc")]
+pub mod keyenc;
 #[cfg(any(feature = "pkcs11", feature = "tpm2"))]
 pub mod hsm;
 #[cfg(feature = "trust")]

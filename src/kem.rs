@@ -120,11 +120,44 @@ impl KemKeyPair {
         Ok(())
     }
 
+    /// Saves the key pair with the decapsulation key seed **encrypted** under
+    /// `passphrase` (feature `keyenc`).
+    ///
+    /// Like [`save`](Self::save) it writes the secret file `0600` and the public
+    /// encapsulation key with default permissions, but the DK seed is sealed with
+    /// Argon2id + XChaCha20-Poly1305 (see [`crate::keyenc`]) so the file is useless
+    /// without the passphrase. Load it back with
+    /// [`load_decapsulation_key_encrypted`](Self::load_decapsulation_key_encrypted).
+    #[cfg(feature = "keyenc")]
+    pub fn save_encrypted(&self, dk_path: &str, ek_path: &str, passphrase: &[u8]) -> Result<(), Error> {
+        let seed = Zeroizing::new(self.dk_seed_bytes()?);
+        let blob = crate::keyenc::seal(&seed[..], passphrase).map_err(|_| Error::InvalidKey)?;
+        write_secret_file(dk_path, &blob).map_err(Error::Io)?;
+        let ek_bytes = self.ek.to_bytes();
+        std::fs::write(ek_path, &ek_bytes[..]).map_err(Error::Io)?;
+        Ok(())
+    }
+
     /// Loads the decapsulation key from a 64-byte seed file.
     #[cfg(feature = "std")]
     pub fn load_decapsulation_key(dk_path: &str) -> Result<DecapsulationKey<MlKem1024>, Error> {
         let bytes = std::fs::read(dk_path).map_err(Error::Io)?;
         let seed = ml_kem::array::Array::try_from(bytes.as_slice())
+            .map_err(|_| Error::InvalidKey)?;
+        Ok(DecapsulationKey::<MlKem1024>::from_seed(seed))
+    }
+
+    /// Loads the decapsulation key from a file written by
+    /// [`save_encrypted`](Self::save_encrypted) (feature `keyenc`). A wrong
+    /// passphrase or any tampering fails with [`Error::InvalidKey`].
+    #[cfg(feature = "keyenc")]
+    pub fn load_decapsulation_key_encrypted(
+        dk_path: &str,
+        passphrase: &[u8],
+    ) -> Result<DecapsulationKey<MlKem1024>, Error> {
+        let blob = std::fs::read(dk_path).map_err(Error::Io)?;
+        let seed_bytes = crate::keyenc::open(&blob, passphrase).map_err(|_| Error::InvalidKey)?;
+        let seed = ml_kem::array::Array::try_from(seed_bytes.as_slice())
             .map_err(|_| Error::InvalidKey)?;
         Ok(DecapsulationKey::<MlKem1024>::from_seed(seed))
     }
