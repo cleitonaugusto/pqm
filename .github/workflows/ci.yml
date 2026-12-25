@@ -13,11 +13,21 @@ jobs:
   test:
     name: test (${{ matrix.os }}, ${{ matrix.toolchain }})
     runs-on: ${{ matrix.os }}
+    # Linux carries the hard signal, including MSRV (1.87). macOS is a platform
+    # smoke test on stable only, and is non-blocking: GitHub's hosted macOS
+    # (arm64) runners intermittently fail to be acquired under capacity limits,
+    # and a runner-queue timeout there must not mark the whole build red.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        toolchain: [stable, "1.87"]
+        include:
+          - os: ubuntu-latest
+            toolchain: stable
+          - os: ubuntu-latest
+            toolchain: "1.87"
+          - os: macos-latest
+            toolchain: stable
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
