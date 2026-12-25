@@ -19,8 +19,8 @@
 //! signature appended:
 //!
 //! ```text
-//! [ payload | nonce (8, LE) | ml_dsa_sig (4627) | ed25519_sig (64) ]
-//! \_______________________  dsa packet  ______________________/
+//! [ PQMSIG | ver | payload | nonce (8, LE) | ml_dsa_sig (4627) | ed25519_sig (64) ]
+//! \__________________________  dsa packet  __________________________/
 //! ```
 //!
 //! Stripping the Ed25519 suffix yields a packet a pure ML-DSA verifier still
@@ -121,8 +121,9 @@ impl CoSigningKey {
     /// `[payload | nonce | ml_dsa_sig | ed25519_sig]`.
     pub fn sign(&self, payload: &[u8], nonce: u64) -> Vec<u8> {
         let mut packet = self.mldsa.sign(payload, nonce);
-        // The ML-DSA packet is [payload | nonce | ml_dsa_sig]; its [payload |
-        // nonce] prefix is everything before the 4627-byte signature.
+        // The ML-DSA packet is [magic | ver | payload | nonce | ml_dsa_sig];
+        // everything before the 4627-byte signature is the framed prefix the
+        // Ed25519 half co-signs. sign and verify slice it identically.
         let signed_prefix = &packet[..packet.len() - SIG_BYTES];
         let sig = self.ed.sign(&ed_message(signed_prefix));
         packet.extend_from_slice(&sig.to_bytes());

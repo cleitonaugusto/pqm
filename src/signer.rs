@@ -45,7 +45,9 @@ impl std::error::Error for SignerError {}
 pub trait Signer: Send + Sync {
     /// Signs `payload` with `nonce` and returns the full wire packet.
     ///
-    /// Wire format: `[ payload | nonce_le8 | ml_dsa_sig_4627 ]`
+    /// Wire format: `[ PACKET_MAGIC(6) | PACKET_VERSION(1) | payload | nonce_le8 | ml_dsa_sig_4627 ]`,
+    /// with the signature computed over the domain-separated message
+    /// `[ PACKET_SIG_DOMAIN | payload | nonce_le8 ]` (see [`SigningKey::sign`]).
     ///
     /// The nonce must be strictly increasing. Use `AtomicNonce` or
     /// `SimpleNonce` from [`crate::nonce`] to generate nonces.

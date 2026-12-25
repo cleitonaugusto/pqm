@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.10.0] - 2026-12-25
+
+### Changed
+
+- **Framed, domain-separated `.pqmsig` package packets (breaking wire-format change).**
+  A package signature packet is now `[ "PQMSIG" | version(1) | payload | nonce_le8 |
+  ml_dsa_sig ]`, and the ML-DSA-87 signature is computed over the domain-separated
+  message `[ "pqm-package-v1" | payload | nonce ]` instead of over bare
+  `payload | nonce`. This brings the flagship signature format in line with every
+  other format in the crate, which already carry a magic/version and a
+  per-use domain label (`PQMKLOG1`, `PQMCOSG1`, `PQMK1`, `pqm-hybrid-v1`,
+  `pqm-checkpoint-v1`, `pqm-ed25519-cosign-v1`, ...): the explicit version byte lets a
+  future layout be introduced unambiguously, and the domain label binds a package
+  signature to the package-signing context so it cannot be cross-protocol confused
+  with any other use of the same ML-DSA-87 key (the DSSE pre-authentication encoding,
+  witness checkpoints, ...). All signing backends (in-memory, PKCS#11, TPM2) funnel
+  through `SigningKey::sign`, so they inherit the new format with no backend change.
+  **Signatures produced by 0.9.x do not verify under 0.10.0 and vice versa**; re-sign
+  packages after upgrading. The co-signature (`cosign`) packet keeps its structure —
+  the ML-DSA half is simply the new framed packet with the Ed25519 signature appended,
+  so stripping the Ed25519 suffix still yields a valid pure-ML-DSA packet.
+
 ## [0.9.1] - 2026-12-22
 
 ### Changed

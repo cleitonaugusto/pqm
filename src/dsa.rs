@@ -67,8 +67,25 @@ pub const SIG_BYTES: usize = 4627;
 pub const VK_BYTES: usize = 2592;
 /// Size of the ML-DSA-87 signing key seed stored on disk.
 pub const SK_SEED_BYTES: usize = 32;
-/// Per-packet overhead: 8-byte nonce + ML-DSA-87 signature.
-pub const OVERHEAD: usize = 8 + SIG_BYTES;
+
+/// Magic bytes at the start of every `.pqmsig` package-signature packet.
+pub const PACKET_MAGIC: &[u8; 6] = b"PQMSIG";
+/// Wire-format version of the `.pqmsig` packet. Verifiers reject any other
+/// value, so a future layout can be introduced without ambiguity.
+pub const PACKET_VERSION: u8 = 1;
+/// Frame header length: magic + one version byte.
+pub const HEADER: usize = PACKET_MAGIC.len() + 1;
+
+/// Domain-separation label mixed into the message that is actually signed for a
+/// package packet. It binds the signature to the package-signing context so it
+/// cannot be confused with any other use of the same ML-DSA-87 key (the DSSE
+/// pre-authentication encoding, witness checkpoints, Ed25519 cosignatures, ...),
+/// each of which carries its own distinct label.
+pub const PACKET_SIG_DOMAIN: &[u8] = b"pqm-package-v1";
+
+/// Per-packet overhead over the payload: frame header + 8-byte nonce +
+/// ML-DSA-87 signature.
+pub const OVERHEAD: usize = HEADER + 8 + SIG_BYTES;
 
 /// ML-DSA-87 signing key (registry side — keep private).
 pub struct SigningKey(ml_dsa::SigningKey<MlDsa87>);
@@ -150,17 +167,31 @@ impl SigningKey {
         VerifyingKey(self.0.verifying_key())
     }
 
-    /// Signs `payload` with `nonce` and returns the full wire packet:
-    /// `[payload | nonce_le8 | ml_dsa_sig]`.
+    /// Signs `payload` with `nonce` and returns the full wire packet.
+    ///
+    /// Wire format: `[ PACKET_MAGIC(6) | PACKET_VERSION(1) | payload | nonce_le8 | ml_dsa_sig ]`.
+    ///
+    /// The ML-DSA-87 signature is computed over the domain-separated message
+    /// `[ PACKET_SIG_DOMAIN | payload | nonce_le8 ]`, never over bare
+    /// `payload | nonce`, so a package signature is bound to the package context
+    /// and cannot be cross-protocol confused with another use of the same key.
     pub fn sign(&self, payload: &[u8], nonce: u64) -> Vec<u8> {
-        let mut to_sign: Vec<u8> = Vec::with_capacity(payload.len() + 8);
+        let nonce_le = nonce.to_le_bytes();
+
+        let mut to_sign: Vec<u8> =
+            Vec::with_capacity(PACKET_SIG_DOMAIN.len() + payload.len() + 8);
+        to_sign.extend_from_slice(PACKET_SIG_DOMAIN);
         to_sign.extend_from_slice(payload);
-        to_sign.extend_from_slice(&nonce.to_le_bytes());
+        to_sign.extend_from_slice(&nonce_le);
 
         let sig: ml_dsa::Signature<MlDsa87> = self.0.sign(&to_sign);
         let encoded: EncodedSignature<MlDsa87> = sig.encode();
 
-        let mut packet = to_sign;
+        let mut packet: Vec<u8> = Vec::with_capacity(HEADER + payload.len() + 8 + SIG_BYTES);
+        packet.extend_from_slice(PACKET_MAGIC);
+        packet.push(PACKET_VERSION);
+        packet.extend_from_slice(payload);
+        packet.extend_from_slice(&nonce_le);
         packet.extend_from_slice(encoded.as_ref());
         packet
     }
@@ -220,30 +251,50 @@ impl VerifyingKey {
     ///
     /// Returns `None` on any failure without revealing the reason (timing-safe).
     /// Only returns `Some` when:
+    /// - The packet carries the `PACKET_MAGIC` header and a known `PACKET_VERSION`.
     /// - The packet is long enough to contain a signature and nonce.
-    /// - The ML-DSA-87 signature is valid over `[payload | nonce]`.
+    /// - The ML-DSA-87 signature is valid over the domain-separated message
+    ///   `[PACKET_SIG_DOMAIN | payload | nonce]`.
     /// - `nonce > last_nonce` (strict anti-replay).
+    ///
+    /// The returned payload slice borrows from `packet` (it sits between the
+    /// header and the nonce on the wire).
     pub fn verify<'a>(&self, packet: &'a [u8], last_nonce: u64) -> Option<(&'a [u8], u64)> {
         if packet.len() < OVERHEAD {
             return None;
         }
+        if &packet[..PACKET_MAGIC.len()] != PACKET_MAGIC {
+            return None;
+        }
+        if packet[PACKET_MAGIC.len()] != PACKET_VERSION {
+            return None;
+        }
 
-        let sig_start   = packet.len() - SIG_BYTES;
+        let body = &packet[HEADER..];
+        let sig_start   = body.len() - SIG_BYTES;
         let nonce_start = sig_start - 8;
 
-        let signed_data = &packet[..sig_start];
-        let sig_bytes   = &packet[sig_start..];
+        let payload     = &body[..nonce_start];
+        let nonce_bytes = &body[nonce_start..sig_start];
+        let sig_bytes   = &body[sig_start..];
+
+        // Reconstruct the domain-separated message the signer actually signed.
+        let mut signed: Vec<u8> =
+            Vec::with_capacity(PACKET_SIG_DOMAIN.len() + payload.len() + 8);
+        signed.extend_from_slice(PACKET_SIG_DOMAIN);
+        signed.extend_from_slice(payload);
+        signed.extend_from_slice(nonce_bytes);
 
         let encoded = EncodedSignature::<MlDsa87>::try_from(sig_bytes).ok()?;
         let sig = ml_dsa::Signature::<MlDsa87>::decode(&encoded)?;
-        self.0.verify(signed_data, &sig).ok()?;
+        self.0.verify(&signed, &sig).ok()?;
 
-        let nonce = u64::from_le_bytes(packet[nonce_start..sig_start].try_into().ok()?);
+        let nonce = u64::from_le_bytes(nonce_bytes.try_into().ok()?);
         if nonce <= last_nonce {
             return None;
         }
 
-        Some((&packet[..nonce_start], nonce))
+        Some((payload, nonce))
     }
 
     /// Verifies a raw ML-DSA-87 signature (as produced by [`SigningKey::sign_raw`])
@@ -319,7 +370,7 @@ mod tests {
     fn test_tampered_payload_rejected() {
         let (sk, vk) = keypair();
         let mut packet = sk.sign(b"express@4.18.2", 1);
-        packet[0] ^= 0xFF;
+        packet[HEADER] ^= 0xFF; // flip a payload byte, leaving the frame header intact
         assert!(vk.verify(&packet, 0).is_none());
     }
 
@@ -435,6 +486,52 @@ mod tests {
         let sk = SigningKey::from_seed_bytes(&seed).unwrap();
         let payload = b"express@4.18.2";
         let packet = sk.sign(payload, 1);
-        assert_eq!(packet.len(), payload.len() + 8 + SIG_BYTES);
+        assert_eq!(packet.len(), payload.len() + OVERHEAD);
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn framed_packet_has_magic_and_version() {
+        let (sk, _vk) = keypair();
+        let packet = sk.sign(b"express@4.18.2", 1);
+        assert_eq!(&packet[..PACKET_MAGIC.len()], PACKET_MAGIC);
+        assert_eq!(packet[PACKET_MAGIC.len()], PACKET_VERSION);
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn wrong_magic_rejected() {
+        let (sk, vk) = keypair();
+        let mut packet = sk.sign(b"express@4.18.2", 1);
+        packet[0] ^= 0xFF; // corrupt the magic
+        assert!(vk.verify(&packet, 0).is_none());
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn unknown_version_rejected() {
+        let (sk, vk) = keypair();
+        let mut packet = sk.sign(b"express@4.18.2", 1);
+        packet[PACKET_MAGIC.len()] = PACKET_VERSION.wrapping_add(1); // bump the version byte
+        assert!(vk.verify(&packet, 0).is_none());
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn legacy_unframed_packet_rejected() {
+        // A pre-framing packet (`payload | nonce | raw_sig` over bare
+        // `payload | nonce`, no magic, no domain label) must not verify under
+        // the framed format. This is what makes the domain separation effective:
+        // a signature produced without the package label is not accepted here.
+        let (sk, vk) = keypair();
+        let payload = b"express@4.18.2";
+        let mut msg = Vec::new();
+        msg.extend_from_slice(payload);
+        msg.extend_from_slice(&1u64.to_le_bytes());
+        let raw_sig = sk.sign_raw(&msg);
+
+        let mut legacy = msg;
+        legacy.extend_from_slice(&raw_sig);
+        assert!(vk.verify(&legacy, 0).is_none());
     }
 }

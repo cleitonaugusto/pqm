@@ -117,7 +117,7 @@ $ pqm publish app.tgz --name app@1.0.0
 Signed app@1.0.0
   sha3-256   890c10611551ba3b8554b5264ec642455ad7ad79aaf89c5d28ae94275837c914
   key        1 (ML-DSA-87)
-  signature  app.tgz.pqmsig (4727 bytes)
+  signature  app.tgz.pqmsig (4734 bytes)
 
 $ pqm export-trust trust.pqmtrust
 
@@ -270,7 +270,7 @@ assert!(state.registry().verify(&packet, 0).is_some());
 | Module | Provides |
 |---|---|
 | `trust` | SLH-DSA root, hash-chained key log, replay into a trust state (feature `trust`) |
-| `dsa` | ML-DSA-87 signing; packet = `payload ‖ nonce ‖ signature` |
+| `dsa` | ML-DSA-87 signing; packet = `magic ‖ version ‖ payload ‖ nonce ‖ signature`, signed over a domain-separated message |
 | `rotation` | Key IDs, `KeyRegistry` with multiple active keys and revocation |
 | `kem` | ML-KEM-1024 key pairs, encapsulation, key files |
 | `hybrid` | X25519 + ML-KEM-1024 key establishment (feature `hybrid`) |
@@ -312,7 +312,7 @@ Ed25519, the ML-DSA half still holds.
 use pqm::cosign::CoSigningKey;
 
 let sk = CoSigningKey::generate();          // ML-DSA-87 + Ed25519
-let packet = sk.sign(b"express@4.18.2", 1); // [payload|nonce|ml_dsa_sig|ed25519_sig]
+let packet = sk.sign(b"express@4.18.2", 1); // [magic|ver|payload|nonce|ml_dsa_sig|ed25519_sig]
 assert!(sk.verifying_key().verify(&packet, 0).is_some());
 ```
 
