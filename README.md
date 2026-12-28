@@ -297,6 +297,10 @@ assert!(state.registry().verify(&packet, 0).is_some());
 `--no-default-features` gives a `no_std + alloc` library (with or without `trust`).
 The `pqm` CLI reads `PQM_PASSPHRASE`: set it and keys are encrypted at rest and
 decrypted transparently; leave it unset and keys are stored as before (`0600`).
+To keep the secret out of the process environment (which is readable through
+`/proc/<pid>/environ`, inherited by child processes, and can land in a crash
+dump), set `PQM_PASSPHRASE_FILE` to a file holding the passphrase instead — it
+takes precedence, and a single trailing newline is stripped.
 Supply a hardware RNG through the `*_from_rng` / `*_with_rng` functions.
 
 ## Dual co-signatures (Ed25519)

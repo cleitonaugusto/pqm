@@ -43,6 +43,14 @@ offline** — CI only ever sees the operational signing key.
    $ PQM_PASSPHRASE='a long passphrase' pqm init
    ```
 
+   To keep the passphrase out of the shell environment and `/proc/<pid>/environ`,
+   point `PQM_PASSPHRASE_FILE` at a file instead (it takes precedence, and a
+   trailing newline is stripped):
+
+   ```console
+   $ PQM_PASSPHRASE_FILE=/run/secrets/pqm-pass pqm init
+   ```
+
    Then move `.pqm/keys/root.key` somewhere offline (a hardware token, an
    air-gapped disk). You only need it again to rotate or revoke keys.
 

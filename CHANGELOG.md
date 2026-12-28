@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.10.0] - 2026-12-25
 
+### Added
+
+- **`PQM_PASSPHRASE_FILE` — read the key passphrase from a file instead of the
+  environment.** The passphrase that unlocks an encrypted signing key no longer has
+  to live in an environment variable, which is readable through `/proc/<pid>/environ`,
+  inherited by child processes, and can land in a crash dump. Point
+  `PQM_PASSPHRASE_FILE` at a file and `pqm` reads the passphrase from there (it takes
+  precedence over `PQM_PASSPHRASE`; a single trailing newline is stripped). The
+  resolved passphrase is now held in a `Zeroizing` buffer and wiped on drop.
+  `PQM_PASSPHRASE` keeps working unchanged. (Raised by a reader on the 0.7.0 write-up.)
+
 ### Changed
 
 - **Framed, domain-separated `.pqmsig` package packets (breaking wire-format change).**

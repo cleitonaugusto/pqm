@@ -33,6 +33,7 @@ use pqm::trust::{Event, KeyLog, KeyStatus, RootKey, RootVerifyingKey, TrustState
 use pqm::witness::{self, Checkpoint, Policy};
 use serde::{Deserialize, Serialize};
 use sha3::{Digest, Sha3_256};
+use zeroize::Zeroizing;
 
 const ROOT: &str = ".pqm";
 const LOCKFILE_FORMAT: &str = "pqm.lock/v1";
@@ -180,38 +181,67 @@ impl Project {
     }
 
     /// Creates an ML-DSA-87 operational key and stores its seed. When
-    /// `PQM_PASSPHRASE` is set, the seed is encrypted at rest (see `load_signing_key`).
+    /// `PQM_PASSPHRASE` (or `PQM_PASSPHRASE_FILE`) is set, the seed is encrypted at rest
+    /// (see `load_signing_key`).
     fn new_operational_key(&self, id: u32) -> Result<pqm::dsa::VerifyingKey> {
         let sk = SigningKey::generate();
         let path = self.sk_path(id);
         let path = path_str(&path)?;
-        match key_passphrase() {
-            Some(pass) => sk.save_encrypted(path, pass.as_bytes()).map_err(|e| e.to_string())?,
+        match key_passphrase()? {
+            Some(pass) => sk.save_encrypted(path, pass.as_slice()).map_err(|e| e.to_string())?,
             None => sk.save(path).map_err(|e| e.to_string())?,
         }
         Ok(sk.verifying_key())
     }
 }
 
-/// The passphrase used to encrypt signing-key seeds at rest, from `$PQM_PASSPHRASE`.
-/// Returns `None` when unset or empty, in which case keys are stored in the clear
-/// (still `0600`), as before.
-fn key_passphrase() -> Option<String> {
+/// The passphrase used to encrypt signing-key seeds at rest.
+///
+/// Resolved in order:
+/// 1. `PQM_PASSPHRASE_FILE` — a path to read the passphrase from. Preferred,
+///    because the secret stays out of the process environment block, which is
+///    readable through `/proc/<pid>/environ`, inherited by child processes, and
+///    can land in a crash dump. A single trailing newline (and a preceding CR)
+///    is stripped — the usual artifact of writing a passphrase to a file.
+/// 2. `PQM_PASSPHRASE` — the passphrase directly in the environment.
+///
+/// Returns `Ok(None)` when neither is set, in which case keys are stored in the
+/// clear (still `0600`), as before. The passphrase is returned in a `Zeroizing`
+/// buffer so this copy is wiped on drop. Returns `Err` only when
+/// `PQM_PASSPHRASE_FILE` is set but its file cannot be read or is empty.
+fn key_passphrase() -> Result<Option<Zeroizing<Vec<u8>>>> {
+    if let Ok(path) = std::env::var("PQM_PASSPHRASE_FILE") {
+        if !path.is_empty() {
+            let mut bytes = std::fs::read(&path)
+                .map_err(|e| format!("reading PQM_PASSPHRASE_FILE {path}: {e}"))?;
+            if bytes.last() == Some(&b'\n') {
+                bytes.pop();
+                if bytes.last() == Some(&b'\r') {
+                    bytes.pop();
+                }
+            }
+            if bytes.is_empty() {
+                return Err(format!("PQM_PASSPHRASE_FILE {path} is empty"));
+            }
+            return Ok(Some(Zeroizing::new(bytes)));
+        }
+    }
     match std::env::var("PQM_PASSPHRASE") {
-        Ok(p) if !p.is_empty() => Some(p),
-        _ => None,
+        Ok(p) if !p.is_empty() => Ok(Some(Zeroizing::new(p.into_bytes()))),
+        _ => Ok(None),
     }
 }
 
 /// Loads a signing key, transparently decrypting it when the file is a `keyenc`
-/// blob (magic `PQMK1`). An encrypted file needs `$PQM_PASSPHRASE`; a plain
+/// blob (magic `PQMK1`). An encrypted file needs `$PQM_PASSPHRASE` (or
+/// `$PQM_PASSPHRASE_FILE`); a plain
 /// `0600` seed file loads as before so existing projects keep working.
 fn load_signing_key(path: &str) -> Result<SigningKey> {
     let head = std::fs::read(path).map_err(|e| e.to_string())?;
     if head.len() >= 5 && &head[0..5] == b"PQMK1" {
-        let pass = key_passphrase()
-            .ok_or("signing key is encrypted; set PQM_PASSPHRASE to unlock it")?;
-        SigningKey::load_encrypted(path, pass.as_bytes()).map_err(|e| e.to_string())
+        let pass = key_passphrase()?
+            .ok_or("signing key is encrypted; set PQM_PASSPHRASE or PQM_PASSPHRASE_FILE to unlock it")?;
+        SigningKey::load_encrypted(path, pass.as_slice()).map_err(|e| e.to_string())
     } else {
         SigningKey::load(path).map_err(|e| e.to_string())
     }
@@ -887,9 +917,9 @@ fn witness_keygen(args: Vec<String>) -> Result<()> {
     let sk = SigningKey::generate();
     let vk = sk.verifying_key();
     let seed = sk.to_seed_bytes();
-    match key_passphrase() {
+    match key_passphrase()? {
         Some(pass) => {
-            let blob = pqm::keyenc::seal(&seed, pass.as_bytes()).map_err(|e| e.to_string())?;
+            let blob = pqm::keyenc::seal(&seed, pass.as_slice()).map_err(|e| e.to_string())?;
             write_secret(&dir.join("witness.key"), &blob)?;
         }
         None => write_secret(&dir.join("witness.key"), &seed)?,
@@ -937,9 +967,9 @@ fn witness_cosign(mut args: Vec<String>) -> Result<()> {
 
     let raw = fs::read(&key).map_err(|e| format!("reading {key}: {e}"))?;
     let sk = if raw.len() >= 5 && &raw[0..5] == b"PQMK1" {
-        let pass = key_passphrase()
-            .ok_or_else(|| format!("{key} is encrypted; set PQM_PASSPHRASE to unlock it"))?;
-        let seed = pqm::keyenc::open(&raw, pass.as_bytes())
+        let pass = key_passphrase()?
+            .ok_or_else(|| format!("{key} is encrypted; set PQM_PASSPHRASE or PQM_PASSPHRASE_FILE to unlock it"))?;
+        let seed = pqm::keyenc::open(&raw, pass.as_slice())
             .map_err(|_| format!("{key} could not be decrypted (wrong passphrase?)"))?;
         SigningKey::from_seed_bytes(&seed).map_err(|_| format!("{key} is not a witness key"))?
     } else {
